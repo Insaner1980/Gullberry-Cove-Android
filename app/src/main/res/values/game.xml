@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Gullberry Cove</string>
+    <style name="GameTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0f3440</item>
+        <item name="android:colorAccent">#ffc960</item>
+    </style>
+</resources>

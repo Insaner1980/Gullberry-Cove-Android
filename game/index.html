@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="description" content="Build something beautiful from what was left behind." />
+    <meta name="theme-color" content="#0f3440" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; worker-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'" />
+    <title>Gullberry Cove</title>
+    <link rel="icon" href="./art/ui/leaf.webp" type="image/webp" />
+    <style>
+      body { margin: 0; background: #0f3440; }
+      #loading { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; color: #fff4dc; font: 600 18px Georgia, serif; background: radial-gradient(ellipse at center, #195664, #0f3440 75%); }
+      #loading .logo { width: min(80vw, 78vh, 480px); aspect-ratio: 3 / 2; background: url('./distribution/logo/Gullberry-Cove-768.webp') center / contain no-repeat; }
+    </style>
+  </head>
+  <body>
+    <main id="game"></main>
+    <output id="loading"><span class="logo" role="img" aria-label="Gullberry Cove"></span>Rowing to the island</output>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

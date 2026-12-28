@@ -1,0 +1,55 @@
+rules:
+  - id: gullberry-system-backup-enabled
+    languages: [xml]
+    severity: ERROR
+    message: Keep automatic backups disabled for the local game and purchase state.
+    paths:
+      include:
+        - /app/src/main/AndroidManifest.xml
+        - /app/src/release/AndroidManifest.xml
+    pattern: |
+      <application ... android:allowBackup="true" ...>
+
+  - id: gullberry-cleartext-enabled
+    languages: [xml]
+    severity: ERROR
+    message: The game must not enable global cleartext traffic.
+    paths:
+      include:
+        - /app/src/main/AndroidManifest.xml
+        - /app/src/release/AndroidManifest.xml
+    pattern: |
+      <application ... android:usesCleartextTraffic="true" ...>
+
+  - id: gullberry-exported-provider
+    languages: [xml]
+    severity: ERROR
+    message: Postcard providers must remain private; selected exports use temporary URI grants.
+    pattern: |
+      <provider ... android:exported="true" ...>
+
+  - id: gullberry-release-debuggable
+    languages: [xml]
+    severity: ERROR
+    message: Debugging must not be enabled in the main or release manifest.
+    paths:
+      include:
+        - /app/src/main/AndroidManifest.xml
+        - /app/src/release/AndroidManifest.xml
+    pattern: |
+      <application ... android:debuggable="true" ...>
+
+  - id: gullberry-webview-file-access
+    languages: [kotlin]
+    severity: ERROR
+    message: Load bundled assets through the HTTPS asset loader and keep file access disabled.
+    pattern-either:
+      - pattern: $S.allowFileAccess = true
+      - pattern: $S.allowUniversalAccessFromFileURLs = true
+      - pattern: $S.allowFileAccessFromFileURLs = true
+
+  - id: gullberry-webview-unrestricted-bridge
+    languages: [kotlin]
+    severity: ERROR
+    message: Restrict the game bridge to the app asset origin.
+    pattern: $W.addJavascriptInterface(...)

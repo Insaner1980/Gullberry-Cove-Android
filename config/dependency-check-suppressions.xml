@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<suppressions xmlns="https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.3.xsd">
+    <suppress until="2027-06-28Z">
+        <notes>Reviewed 2026-12-28 by Gullberry Cove Android. AndroidX Custom Tabs integration. The reported cookie handling belongs to the old Android browser application.</notes>
+        <packageUrl>pkg:maven/androidx.browser/browser@1.8.0</packageUrl>
+        <cve>CVE-2008-7298</cve>
+    </suppress>
+    <suppress until="2027-06-28Z">
+        <notes>Reviewed 2026-12-28 by Gullberry Cove Android. AndroidX SQLite interfaces. The inspected AAR contains no native SQLite engine. Version 2.5.0 identifies the Jetpack library.</notes>
+        <packageUrl>pkg:maven/androidx.sqlite/sqlite-android@2.5.0</packageUrl>
+        <cve>CVE-2015-3414</cve>
+        <cve>CVE-2015-3415</cve>
+        <cve>CVE-2015-3416</cve>
+        <cve>CVE-2015-3717</cve>
+        <cve>CVE-2015-5895</cve>
+        <cve>CVE-2015-6607</cve>
+        <cve>CVE-2016-6153</cve>
+        <cve>CVE-2017-10989</cve>
+        <cve>CVE-2018-20346</cve>
+        <cve>CVE-2018-20505</cve>
+        <cve>CVE-2018-20506</cve>
+        <cve>CVE-2018-8740</cve>
+        <cve>CVE-2019-19645</cve>
+        <cve>CVE-2019-19646</cve>
+        <cve>CVE-2020-11655</cve>
+        <cve>CVE-2020-11656</cve>
+        <cve>CVE-2020-13434</cve>
+        <cve>CVE-2020-13435</cve>
+        <cve>CVE-2020-13630</cve>
+        <cve>CVE-2020-13631</cve>
+        <cve>CVE-2020-13632</cve>
+        <cve>CVE-2020-15358</cve>
+        <cve>CVE-2022-35737</cve>
+        <cve>CVE-2023-7104</cve>
+        <cve>CVE-2025-6965</cve>
+        <cve>CVE-2025-70873</cve>
+        <cve>CVE-2026-11822</cve>
+        <cve>CVE-2026-11824</cve>
+        <cve>CVE-2026-119371</cve>
+        <cve>CVE-2026-119372</cve>
+        <cve>CVE-2026-119373</cve>
+        <cve>CVE-2026-119374</cve>
+        <cve>CVE-2026-119375</cve>
+        <cve>CVE-2026-119376</cve>
+        <cve>CVE-2026-119377</cve>
+        <cve>CVE-2026-119378</cve>
+        <cve>CVE-2026-119379</cve>
+        <cve>CVE-2026-119591</cve>
+    </suppress>
+    <suppress until="2027-06-28Z">
+        <notes>Reviewed 2026-12-28 by Gullberry Cove Android. Jetpack adapter for the OS SQLite APIs. The AAR contains no native SQLite engine. Its version does not identify the OS engine.</notes>
+        <packageUrl>pkg:maven/androidx.sqlite/sqlite-framework-android@2.5.0</packageUrl>
+        <cve>CVE-2015-3414</cve>
+        <cve>CVE-2015-3415</cve>
+        <cve>CVE-2015-3416</cve>
+        <cve>CVE-2015-3717</cve>
+        <cve>CVE-2015-5895</cve>
+        <cve>CVE-2015-6607</cve>
+        <cve>CVE-2016-6153</cve>
+        <cve>CVE-2017-10989</cve>
+        <cve>CVE-2018-20346</cve>
+        <cve>CVE-2018-20505</cve>
+        <cve>CVE-2018-20506</cve>
+        <cve>CVE-2018-8740</cve>
+        <cve>CVE-2019-19645</cve>
+        <cve>CVE-2019-19646</cve>
+        <cve>CVE-2020-11655</cve>
+        <cve>CVE-2020-11656</cve>
+        <cve>CVE-2020-13434</cve>
+        <cve>CVE-2020-13435</cve>
+        <cve>CVE-2020-13630</cve>
+        <cve>CVE-2020-13631</cve>
+        <cve>CVE-2020-13632</cve>
+        <cve>CVE-2020-15358</cve>
+        <cve>CVE-2022-35737</cve>
+        <cve>CVE-2023-7104</cve>
+        <cve>CVE-2025-6965</cve>
+        <cve>CVE-2025-70873</cve>
+        <cve>CVE-2026-11822</cve>
+        <cve>CVE-2026-11824</cve>
+        <cve>CVE-2026-119371</cve>
+        <cve>CVE-2026-119372</cve>
+        <cve>CVE-2026-119373</cve>
+        <cve>CVE-2026-119374</cve>
+        <cve>CVE-2026-119375</cve>
+        <cve>CVE-2026-119376</cve>
+        <cve>CVE-2026-119377</cve>
+        <cve>CVE-2026-119378</cve>
+        <cve>CVE-2026-119379</cve>
+        <cve>CVE-2026-119591</cve>
+    </suppress>
+    <suppress until="2027-06-28Z">
+        <notes>Reviewed 2026-12-28 by Gullberry Cove Android. Google Play App Set ID client. The reported vulnerability concerns the Google Apps SAML SSO service.</notes>
+        <packageUrl>pkg:maven/com.google.android.gms/play-services-appset@16.0.1</packageUrl>
+        <cve>CVE-2008-3891</cve>
+    </suppress>
+    <suppress until="2027-06-28Z">
+        <notes>Reviewed 2026-12-28 by Gullberry Cove Android. Mobile Ads SDK. Neither libsgl.so nor the Android SDK dexdump tool is present in the inspected AAR.</notes>
+        <packageUrl>pkg:maven/com.google.android.libraries.ads.mobile.sdk/ads-mobile-sdk@1.7.0</packageUrl>
+        <cve>CVE-2008-0986</cve>
+        <cve>CVE-2011-1001</cve>
+    </suppress>
+    <suppress until="2027-06-28Z">
+        <notes>Reviewed 2026-12-28 by Gullberry Cove Android. Compatibility JAR with only module-info.class. No build cache or temporary file implementation. Kotlin plugin and runtime resolve to 2.5.0.</notes>
+        <packageUrl>pkg:maven/org.jetbrains.kotlin/kotlin-stdlib-jdk7@1.8.0</packageUrl>
+        <cve>CVE-2020-29582</cve>
+        <cve>CVE-2026-53914</cve>
+    </suppress>
+    <suppress until="2027-06-28Z">
+        <notes>Reviewed 2026-12-28 by Gullberry Cove Android. Compatibility JAR with only module-info.class. No build cache or temporary file implementation. Kotlin plugin and runtime resolve to 2.5.0.</notes>
+        <packageUrl>pkg:maven/org.jetbrains.kotlin/kotlin-stdlib-jdk8@1.8.0</packageUrl>
+        <cve>CVE-2020-29582</cve>
+        <cve>CVE-2026-53914</cve>
+    </suppress>
+</suppressions>

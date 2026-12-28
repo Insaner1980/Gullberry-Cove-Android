@@ -1,0 +1,97 @@
+import { HELPERS } from './helpers.ts'
+import { DAILY_PRIZE } from '../save/records.ts'
+
+/** These tiny boards are illustrations only. Each row describes the pictures on one side of the example. */
+function lesson(title: string, tip: string, text: string, before: string, action: string, after: string) {
+  return { title, tip, text, before, action, after }
+}
+
+export const LESSONS = {
+  basics: lesson('Making a set', 'Find three of the same!', 'Tap a free tile to put it on the shelf. Three alike disappear. Clear the pile to win.',
+    'bell bell _', 'Add a third bell', '_ _ _'),
+  shelf: lesson('Your seven spaces', 'Leave room for the third tile of a set.', 'Finish a pair before starting another. If the last space fills without a match, you’ll need a rescue or a retry.',
+    'hat hat jar jar clock bell _', 'Pick the third hat', 'jar jar clock bell _ _ _'),
+  covered: lesson('Covered finds', 'Take the top tiles to uncover the dark ones.', 'Uncover a dark tile by taking the ones above it first. If you tap it, the tiles in the way lift up.',
+    'bell:covered', 'Lift the top tile', 'bell'),
+  rescue: lesson('A full shelf', 'Return three finds or retry for free.', 'Put three back to keep playing. The first rescue per level is free through level 10. Later, check the price shown. Try again is always free. A rescue counts as help.',
+    'jar jar hat hat bell clock vase', 'Return the three without a pair', 'jar jar hat hat _ _ _'),
+  undo: lesson('Undo', 'Undo puts the last tile back.', `Put the last tile back on the board. You keep completed sets. The number on Undo counts free uses. After that, each tap costs ${HELPERS.undo.price} coins.`,
+    'bell jar hat', 'Tap Undo', 'bell jar _'),
+  magnet: lesson('Magnet', 'Magnet finds the tiles you’re missing.', `Magnet finishes your closest set, even if a tile is buried. After your free uses, it costs ${HELPERS.magnet.price} coins.`,
+    'jar jar jar:covered', 'Use Magnet to pull out the hidden jar', '_ _ _'),
+  shuffle: lesson('Shuffle', 'Shuffle mixes the pile and keeps your shelf.', `Mix the pictures on the board. The pile keeps its shape and your shelf stays the same. After your free uses, a shuffle costs ${HELPERS.shuffle.price} coins.`,
+    'bell hat jar clock', 'Tap Shuffle', 'hat clock bell jar'),
+  gifts: lesson('Presents', 'Three presents give you a helper.', 'Match three little gift boxes to earn a free helper. Win five levels to open the big present.',
+    'gift gift gift', 'Open a set of presents', 'magnet'),
+  parcel: lesson('Parcels', 'Parcels open when uncovered.', 'Remove the finds resting on the brown parcel. Its paper opens by itself and you can see what to match.',
+    'bell:parcel', 'Uncover the parcel', 'bell'),
+  rope: lesson('Ropes', 'Uncover the rope, then make any set.', 'Uncover the tied find first. Then complete any set to untie all exposed ropes.',
+    'bell:rope jar jar jar', 'Match the jars', 'bell'),
+  gull: lesson('A visiting gull', 'The gull leaves as you make sets.', 'This hungry visitor takes the last shelf space. Its number drops after each set. At zero you get the space back.',
+    '_ _ gull', 'Finish the last set it needs', '_ _ _'),
+  ice: lesson('Ice', 'Ice melts with a set beside it.', 'Make a set using at least one find touching the ice. The frozen find is then free. Look for neighbours beside it or partly above it.',
+    'bell:ice jar jar jar', 'Match three jars, one beside the ice', 'bell'),
+  lock: lesson('Locks and keys', 'Find the golden key to open all locks.', 'Uncover the find with a key and take it. Every lock opens straight away, even before you finish that set.',
+    'jar:key bell:lock hat:lock', 'Take the key', 'bell hat'),
+  tide: lesson('The tide', 'Watch the tide counter. High water blocks the bottom row.', 'Water rises after six moves and stays high for three. Use the higher rows while you wait. The wave counter tells you when the water will change.',
+    'bell:wet jar:wet hat:wet', 'Make three moves above the water', 'bell jar hat'),
+  combo: lesson('Combos', 'Another set in 7 seconds earns more!', 'After a set, make the next one within seven seconds to raise your coin multiplier. Keep going to reach x5. Let the bar run out and the next set starts at x1. Reading this guide pauses the timer.',
+    'x1 x2 x3 x4', 'Make one more quick set', 'x5 pearl'),
+  pearls: lesson('Pearl treasure', 'At x5, every set earns a pearl. Collect 3 for treasure!', 'Make five quick sets to reach x5. Every set at x5 earns a pearl. Keep them between levels. Your third pearl opens a treasure worth 8 to 16 coins.',
+    'pearl pearl pearl', 'Collect your third pearl', 'open coin coin'),
+  gold: lesson('Golden finds', 'A starred tile earns 15 extra coins.', 'Complete a set containing the bright gold tile with the white star. A softer yellow glow marks an islander’s wish instead.',
+    'jar jar:gold jar', 'Complete the golden set', 'coin +15'),
+  island: lesson('Your island', 'A win brings one place to life.', 'One win restores one place. From level 3, pick the view you like. Both places have the same puzzle. Ten wins start a new season.',
+    'rose:grey', 'Win a level here', 'rose'),
+  wish: lesson('Islanders and wishes', 'Tap the portrait to see a wish.', 'Match three of the pictured item to fill one mark. Your marks survive retries. Fill them all and win a level for your reward.',
+    'jar:wish jar:wish jar:wish', 'Fill a mark on the wish', 'person coin'),
+  animals: lesson('Animals', 'Your new neighbour has arrived!', 'Every five wins, up to 100 wins, a new animal arrives. Meet three more on voyages. Tap animals on the island or look in Finds for their stories.',
+    'gift', 'Win five levels', 'gull'),
+  finds: lesson('Making finds new', 'Ten sets mend a find.', 'Open Finds to see what you have collected. Make ten sets of one find to repair it and earn 50 coins. Tap its picture to learn more.',
+    'chair', 'Make ten sets of chairs', 'chair:new coin'),
+  decorating: lesson('Decorating', 'Buy a decoration, then move it.', 'In Shop, choose a decoration and put it on dry land. Drag it or use the arrow keys, then choose Done. To move it later, tap it and choose Move. After restoring the red cottage, try Cottage colours in Shop.',
+    'coin coin', 'Choose a decoration', 'flower-arch'),
+  adventures: lesson('Adventures', 'Open Map next to Daily.', 'Choose Map next to Daily, then choose an island. Tap the bottle, the map and the pearl in the picture, in that order. Islands open after 10, 30 and 60 wins.',
+    'message chart pearl', 'Find the bottle, map and pearl in order', 'otters rose-arch'),
+  daily: lesson('Daily challenge', 'Your daily board has its own save.', `Tap Daily for a separate board without helpers or rescues. Each match scores 10 points per space left empty. Win ${DAILY_PRIZE} coins once a day.`,
+    'jar jar bell hat clock _ _', 'Match a third jar', 'bell hat clock _ _ _ _'),
+  records: lesson('Records and awards', 'Open Daily to collect your awards.', 'Tap Daily on your island. Choose Records for your best scores and streaks. Choose Awards, then Collect to claim a prize.',
+    'trophy', 'Open Awards and choose Collect', 'rose coin'),
+  saving: lesson('Saving your game', 'Your board is saved after every move.', 'Tap the house to leave. Choose Continue level to restore your shelf. Your island stays on this device. Clearing app data or uninstalling can erase it.',
+    'bell jar _', 'Leave and continue', 'bell jar _'),
+  settings: lesson('Sound and tips', 'Tap the sliders on your island for Settings.', 'On your island, tap the sliders above Map to adjust sound, text size, motion or my tips. On wider screens, the speaker button also mutes the game.',
+    'sound', 'Tap the speaker to mute the game', 'muted'),
+  secrets: lesson('Around the shore', 'Try tapping something on the island.', 'Tap a building to see it respond. Look along the beach for a shell or bottle. A visiting merchant sometimes offers a hammock. Once Rosa’s radio is at the workshop, tap it to change the music.',
+    'merchant', 'Visit the trading boat', 'hammock'),
+} as const
+
+export type Topic = keyof typeof LESSONS
+/** Readable captions keep the result clear even when motion is turned off. */
+export const RESULTS: Record<Topic, string> = {
+  basics: 'The three bells disappear.', shelf: 'Three spaces are free again.', covered: 'Now you can take the bell.',
+  rescue: 'You keep both pairs.', undo: 'The hat returns to the pile.', magnet: 'The jars clear as a set.',
+  shuffle: 'Same tiles, new positions.', gifts: 'You earn a helper, such as a Magnet.',
+  parcel: 'Now you can see the bell.', rope: 'The rope comes off.', gull: 'The last space is yours again.',
+  ice: 'The bell thaws.', lock: 'Both locks open.', tide: 'The bottom row is free.',
+  combo: 'At x5 you earn a pearl.', pearls: 'You get 8 to 16 coins.', gold: 'You earn 15 extra coins.',
+  island: 'This place comes back to life.', wish: 'Win to deliver the completed order.', animals: 'A gull moves in after win 5.',
+  finds: 'The chair is repaired. You earn 50 coins.', decorating: 'Drag the arch onto dry land and tap Done.',
+  adventures: 'Wild Rose Rock brings otters and a rose arch.', daily: 'Four empty spaces earn 40 points.',
+  records: 'Claim coins or a miniature for your island.', saving: 'Your shelf is just as you left it.',
+  settings: 'Tap again to bring the sound back.', secrets: 'Look for a hammock in the shop.',
+}
+
+export const CHAPTERS: { name: string; art: string; topics: Topic[] }[] = [
+  { name: 'How to play', art: 'bell', topics: ['basics', 'shelf', 'covered', 'rescue'] },
+  { name: 'Helpers', art: 'magnet', topics: ['undo', 'magnet', 'shuffle', 'gifts'] },
+  { name: 'Obstacles', art: 'jar:lock', topics: ['parcel', 'rope', 'gull', 'ice', 'lock', 'tide'] },
+  { name: 'Combos & treasures', art: 'pearl', topics: ['combo', 'pearls', 'gold'] },
+  { name: 'Your island', art: 'rose', topics: ['island', 'secrets'] },
+  { name: 'Islanders', art: 'person', topics: ['wish'] },
+  { name: 'Animals & finds', art: 'gull', topics: ['animals', 'finds'] },
+  { name: 'Decorating', art: 'flower-arch', topics: ['decorating'] },
+  { name: 'Adventures', art: 'chart', topics: ['adventures'] },
+  { name: 'Daily challenge', art: 'compass', topics: ['daily'] },
+  { name: 'Records & awards', art: 'trophy', topics: ['records'] },
+  { name: 'Saving your game', art: 'home', topics: ['saving', 'settings'] },
+]

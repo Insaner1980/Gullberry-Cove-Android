@@ -1,0 +1,8 @@
+{
+  "name": "gullberry-cove-verifier",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": { "start": "node server.js", "test": "node --test" },
+  "dependencies": { "google-auth-library": "11.4.1" }
+}

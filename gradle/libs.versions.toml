@@ -1,0 +1,24 @@
+[versions]
+ktlintGradle = "15.0.1"
+ktlint = "1.8.0"
+detekt = "1.23.8"
+dependencyCheck = "13.1.0"
+[plugins]
+sonarqube = { id = "org.sonarqube", version = "7.6.0.18749" }
+dependency-check = { id = "org.owasp.dependencycheck", version.ref = "dependencyCheck" }
+ktlint = { id = "org.jlleitschuh.gradle.ktlint", version.ref = "ktlintGradle" }
+detekt = { id = "io.gitlab.arturbosch.detekt", version.ref = "detekt" }
+[libraries]
+android-security-lints = { module = "com.android.security.lint:lint", version = "1.0.4" }
+compose-rules-ktlint = { module = "io.nlopez.compose.rules:ktlint", version = "0.7.0" }
+billing = { module = "com.android.billingclient:billing", version = "9.2.1" }
+work-runtime = { module = "androidx.work:work-runtime", version = "2.12.0" }
+ads = { module = "com.google.android.libraries.ads.mobile.sdk:ads-mobile-sdk", version = "1.7.0" }
+ump = { module = "com.google.android.ump:user-messaging-platform", version = "4.0.0" }
+activity = { module = "androidx.activity:activity", version = "1.13.1" }
+webkit = { module = "androidx.webkit:webkit", version = "1.18.0" }
+junit = { module = "junit:junit", version = "4.13.2" }
+test-ext = { module = "androidx.test.ext:junit", version = "1.3.0" }
+test-runner = { module = "androidx.test:runner", version = "1.7.0" }
+guava = { module = "com.google.guava:guava", version = "33.8.0-android" }
+okio = { module = "com.squareup.okio:okio", version = "3.19.0" }

@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "exceptions": [
+    {
+      "id": "gullberry-main-gradle-target-sdk",
+      "tool": "mobsfscan",
+      "rule": "android_task_hijacking2",
+      "scope": "app/src/main/AndroidManifest.xml",
+      "reason": "MobSF 1.2.0 assumes target API 26 when scanning the source manifest without Gradle. The merged manifest targets 37. This exception only addresses the incorrect target SDK test. Older devices still depend on OS security updates.",
+      "owner": "Gullberry Cove Android",
+      "added": "2026-12-28",
+      "expires": "2027-12-28",
+      "tracking": "Android script setup: reviewed against source and merged debug manifest",
+      "sourcePath": "app/build.gradle.kts",
+      "selector": "targetSdk = 37",
+      "findingPath": "app/src/main/AndroidManifest.xml",
+      "findingSelectors": [
+        "Activity exported, targetSdk<29 and launchMode != singleInstance or taskAffinity is not empty"
+      ]
+    },
+    {
+      "id": "gullberry-local-save-slot",
+      "tool": "gitleaks",
+      "rule": "generic-api-key",
+      "scope": "game/src/save/store.ts",
+      "reason": "SAVE_KEY names a local WebView storage slot. It is not a credential and changing the slot would lose access to existing saves.",
+      "owner": "Gullberry Cove Android",
+      "added": "2026-12-28",
+      "expires": "2027-12-28",
+      "tracking": "Reviewed Store load and save calls in game/src/save/store.ts",
+      "sourcePath": "game/src/save/store.ts",
+      "selector": "export const SAVE_KEY =",
+      "findingPath": "game/src/save/store.ts",
+      "exceptionKind": "reviewed-non-secret-lines",
+      "reviewedLineSha256": [
+        "deb15302eb8e21f337013f53e9dbe2c963effdaf2d96c8a3c7968e1ae67d1b5b"
+      ]
+    }
+  ]
+}

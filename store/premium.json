@@ -1,0 +1,25 @@
+{
+  "packageName": "com.finnvek.gullberrycove",
+  "productId": "remove_ads",
+  "listings": [
+    {
+      "languageCode": "en-US",
+      "title": "Gullberry Cove Premium",
+      "description": "Remove all ads permanently. Get the Golden Sail, one extra free rescue per regular level attempt and 500 welcome coins once per local save."
+    },
+    {
+      "languageCode": "fi-FI",
+      "title": "Gullberry Cove Premium",
+      "description": "Pelaa ilman mainoksia. Saat kultapurjeveneen, lisäpelastuksen tavallisten kenttien joka yritykselle ja 500 kolikkoa kerran tallennusta kohden."
+    }
+  ],
+  "purchaseOptions": [
+    {
+      "purchaseOptionId": "premium",
+      "buyOption": { "legacyCompatible": true, "multiQuantityEnabled": false },
+      "regionalPricingAndAvailabilityConfigs": [
+        { "regionCode": "FI", "price": { "currencyCode": "EUR", "units": "4", "nanos": 990000000 }, "availability": "AVAILABLE" }
+      ]
+    }
+  ]
+}

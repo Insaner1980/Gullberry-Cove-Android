@@ -1,0 +1,156 @@
+/* An islander and what they ask for */
+.portrait { --size: 46px; flex: none; display: block; width: var(--size); height: var(--size); border-radius: 50%; overflow: hidden; background: radial-gradient(circle at 40% 30%, #cfe6d2, #7fb09a); box-shadow: 0 0 0 2px var(--shell), 0 0 0 4px var(--timber); }
+.portrait.portrait img { width: 118%; height: 118%; margin: 6% 0 0 -9%; max-width: none; object-fit: contain; }
+.dots { flex-wrap: wrap; }
+.need { display: flex; align-items: center; gap: 10px; text-align: left; }
+.need > img { width: 46px; height: 46px; object-fit: contain; }
+.need > span { display: grid; gap: 5px; }
+.need b { font: 700 1rem/1.15 var(--display); }
+.wish-chip { display: flex; align-items: center; gap: 9px; padding: 6px 11px 6px 7px; border-radius: 30px; color: var(--ink); background: linear-gradient(#fff8e8, #f6e3bb); box-shadow: inset 0 0 0 2px var(--line), 0 4px 0 #a4773f, 0 8px 12px rgba(10, 30, 36, 0.45); pointer-events: auto; }
+.wish-chip[hidden] { display: none; }
+.chip-need { display: grid; justify-items: center; gap: 3px; }
+.chip-need img { width: 32px; height: 32px; object-fit: contain; }
+.wish-chip .dots { justify-content: center; gap: 3px; max-width: 47px; }
+.wish-chip .dots i { width: 9px; height: 9px; }
+.wish-chip.ready { background: linear-gradient(#f3fbe2, #cfe8ae); box-shadow: inset 0 0 0 2px #7fa95d, 0 4px 0 #557a37; }
+.home-signs { display: grid; gap: 14px; justify-items: start; }
+.won .level > .wish-chip { visibility: hidden; }
+/* In a level it stands on the free part of the screen: beside the helpers, or over the island when the screen is wide. */
+.level > .wish-chip { grid-area: 2 / 1; align-self: start; justify-self: start; }
+@media (orientation: landscape) and (max-height: 480px) {
+  .level > .wish-chip { grid-area: hud; justify-self: end; padding: 5px; gap: 5px; }
+  .level .portrait { --size: 36px; }
+  .level .chip-need img { width: 24px; height: 24px; }
+  .level .wish-chip .dots { max-width: 35px; gap: 2px; }
+}
+@media (orientation: portrait) {
+  .level > .wish-chip { grid-area: foot; align-self: end; }
+  .level:has(> .wish-chip:not([hidden])) .helpers { margin-left: 122px; }
+}
+@media (max-width: 380px) {
+  .wish-chip { gap: 6px; padding: 5px 8px 5px 5px; }
+  .portrait { --size: 38px; }
+  .chip-need img { width: 26px; height: 26px; }
+  .level > .wish-chip .dots { max-width: 35px; }
+  .level:has(> .wish-chip:not([hidden])) .helpers { margin-left: 88px; gap: 8px; }
+  .level:has(> .wish-chip:not([hidden])) .helper { width: 60px; }
+}
+/* What an islander waits for lies on a golden tile. */
+.wished:not(.secret, [data-wrap='ice']) .face { --paper: linear-gradient(160deg, #fff6d2, #ffe08a 70%, #f4bf52); }
+
+.speaker { display: flex; align-items: center; gap: 16px; text-align: left; width: 100%; }
+.speaker .portrait { --size: 74px; }
+.speaker small { font-size: 1rem; color: var(--ink-soft); }
+.quote { font: 500 1.125rem/1.4 var(--display); text-wrap: pretty; }
+.sheet .quote { font-size: 1rem; }
+.wish-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border-radius: 16px; text-align: left; background: rgba(217, 193, 147, 0.32); }
+.wish-row > div { display: grid; gap: 6px; }
+.wish-row p { line-height: 1.3; }
+.wish-row .portrait { --size: 54px; }
+.wish-row .need > img { width: 36px; height: 36px; }
+.album-find .portrait { --size: 72px; }
+.close-up .portrait { --size: 130px; }
+
+/* Keep the next level choices on screen even when the rewards need scrolling. */
+.end-card:has(.win-details) { grid-template-rows: minmax(0, 1fr); }
+.win-details { width: 100%; display: grid; align-content: start; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: inherit; }
+.win-details:not(:has(.crate)) { min-height: 0; overflow-y: auto; touch-action: pan-y; overscroll-behavior: contain; }
+@media (orientation: landscape) {
+  #game:not(.home) .ending-place:has(.end-card) { justify-items: end; padding-right: max(24px, 4vw); }
+  #game:not(.home) .end-card { max-width: 59vw; }
+}
+
+@media (orientation: portrait) { .won .ending-place { place-items: end center; } }
+.step.newest { animation: arrive 520ms 380ms var(--ease-out) backwards; }
+@keyframes arrive { from { transform: scale(0); } 60% { transform: scale(1.25); } }
+
+.win-head { display: grid; justify-items: center; gap: inherit; }
+
+/* A present that is opened by hand */
+.crate-place { display: grid; justify-items: center; gap: 8px; width: 100%; }
+.crate { display: grid; justify-items: center; gap: 6px; padding: 4px 22px 10px; border-radius: 20px; font: 700 1.1875rem/1.2 var(--display); }
+.crate .unopened { width: 124px; height: 124px; object-fit: contain; filter: drop-shadow(0 8px 8px rgba(60, 30, 8, 0.35)); animation: beckon 1.9s 700ms ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  @scope (:root:not(.motion-on)) {
+    .crate .unopened { animation: none; }
+  }
+}
+@keyframes beckon { 0%, 62%, 100% { transform: none; } 68% { transform: rotate(-5deg) translateY(-5px); } 76% { transform: rotate(5deg) translateY(-7px); } 84% { transform: rotate(-3deg); } }
+.crate b { padding: 9px 20px 11px; border-radius: 14px; color: var(--bark); background: var(--gold); box-shadow: inset 0 2px 0 #fff0bd, 0 4px 0 var(--copper); }
+.crate:active b { transform: translateY(3px); }
+.crate-empty { width: 92px; height: 78px; object-fit: contain; }
+.goodies { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 14px; }
+.goody { display: grid; justify-items: center; align-content: end; gap: 5px; min-width: 62px; max-width: 108px; }
+.goody b { font: 700 1rem/1.15 var(--display); }
+.goody-art { display: grid; place-items: center; height: 64px; }
+.goody-art > img { width: 50px; height: 50px; }
+.goody.rare .goody-art { border-radius: 50%; background: radial-gradient(#ffe9a0, rgba(255, 226, 122, 0) 70%); min-width: 84px; }
+.helper-badge { display: grid; place-items: center; width: 50px; height: 50px; border-radius: 14px; }
+
+.flying-coin { position: fixed; left: -14px; top: -14px; z-index: 4000; pointer-events: none; }
+.flying-coin img { width: 28px; height: 28px; filter: drop-shadow(0 2px 3px rgba(40, 18, 4, 0.6)); }
+
+/* A worn find turns good as new */
+.mended { position: absolute; inset: 0; z-index: 3500; display: grid; place-content: center; justify-items: center; gap: 8px; text-align: center; color: var(--shell); background: radial-gradient(rgba(18, 58, 68, 0.86), rgba(8, 28, 36, 0.93)); animation: appear 200ms; cursor: pointer; }
+@keyframes appear { from { opacity: 0; } }
+.mended h2 { font-size: clamp(2rem, 8vmin, 3rem); color: var(--glow); }
+.mended p { font: 700 1.375rem/1.2 var(--display); }
+.mended .earned { color: var(--shell); }
+.mended small { font-size: 1rem; }
+.mended-find { position: relative; width: min(230px, 42vh); aspect-ratio: 1; }
+.mended-find img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.rays { position: absolute; inset: -45%; border-radius: 50%; background: repeating-conic-gradient(rgba(255, 226, 122, 0.36) 0 9deg, transparent 9deg 24deg); mask: radial-gradient(#000 20%, transparent 68%); animation: turn 14s linear infinite, appear 500ms 500ms backwards; }
+@keyframes turn { to { transform: rotate(1turn); } }
+.worn { animation: worn 560ms 260ms ease-in forwards; }
+.new { animation: new 620ms 760ms var(--ease-out) backwards; }
+@keyframes worn { to { transform: rotateY(90deg) scale(0.8); opacity: 0; } }
+@keyframes new { from { transform: rotateY(-90deg) scale(0.7); opacity: 0; filter: brightness(2.6); } 55% { transform: rotateY(0) scale(1.18); opacity: 1; filter: brightness(1.5); } }
+
+/* On a low screen the card says the same with less air. */
+@media (max-height: 700px) {
+  .end-card { gap: 8px; padding: 14px 20px 16px; }
+  .end-card .plank { min-height: 50px; }
+  .win-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 16px; }
+  .win-head h2 { font-size: 1.375rem; }
+  .win-head .earned { font-size: 1.375rem; }
+  .win-head img { width: 30px; height: 30px; }
+  .arrival img { width: 46px; height: 46px; }
+  /* The things from the present say enough, and the wish still fits below them. */
+  .crate-empty { height: 0; }
+  .crate-place { gap: 0; }
+  .goodies { gap: 4px 10px; }
+  .goody-art { height: 50px; }
+  .goody-art > .sprite { scale: 0.8; }
+  .helper-badge { width: 44px; height: 44px; }
+  .wish-row { padding: 7px 10px; }
+  .wish-row p { line-height: 1.2; }
+}
+@media (orientation: landscape) and (max-height: 480px) {
+  .end-card { gap: 6px; padding: 12px 20px 14px; }
+  .won .goodies { column-gap: 4px; }
+  .won .goody { min-width: 0; }
+  .won .goody b, .won .wish-row p { font-size: var(--size-label); }
+  .end-card .plank { min-height: 46px; }
+  .crate .unopened { width: 88px; height: 88px; }
+  .speaker .portrait { --size: 60px; }
+  .quote { font-size: 1rem; line-height: 1.3; }
+  .home-signs { gap: 10px; }
+  .mended { gap: 3px; }
+}
+
+@media (orientation: landscape) and (max-width: 720px) {
+  #game:not(.home) .end-card { max-width: 56vw; padding: 10px 12px 14px; }
+  .end-card .place-choice { grid-template-columns: minmax(0, 1fr); }
+  .end-card .place-choice b { position: absolute; font-size: var(--size-label); }
+  .won .level-tools { gap: 3px; }
+  .won .level .purse { font-size: var(--size-label); }
+}
+@media (orientation: landscape) and (max-width: 720px), (orientation: portrait) and (max-height: 640px) {
+  .win-head h2, .win-head .earned { font-size: 1.05rem; }
+  .end-card .plank { font-size: 1rem; }
+  .win-details .goody b { font-size: var(--size-label); }
+}
+
+.skip-show { position: absolute; bottom: calc(14px + var(--safe-b)); right: calc(16px + var(--safe-r)); pointer-events: auto;
+  min-height: 44px; padding: 0 23px; font: 700 1rem var(--display); background: #093e46dd; color: #fff6d8; border: 1px solid #ffe2a8; border-radius: 22px; }
+.skip-show:hover { background: #176465; }

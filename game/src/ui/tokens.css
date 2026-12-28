@@ -1,0 +1,42 @@
+/* Design tokens */
+@font-face { font-family: 'Bitter'; src: url('@fontsource-variable/bitter/files/bitter-latin-wght-normal.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: 'Atkinson'; src: url('@fontsource-variable/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-wght-normal.woff2') format('woff2'); font-weight: 200 800; font-display: swap; }
+
+:root {
+  --ink: #193b40;
+  --ink-soft: #3d5a5c;
+  --shell: #fff4dc;
+  --night: #0f3440;
+  --honey: #f2b85b;
+  --honey-deep: #8a5410;
+  --timber: #967052;
+  --line: #d9c193;
+  /* Things of gold that can be tapped: their face, the words on it and the edge below. */
+  --gold: linear-gradient(#ffd879, #eda93c);
+  --bark: #3a2204;
+  --copper: #a4581a;
+  /* Light, and what needs attention */
+  --glow: #ffe27a;
+  --alarm: #e0452c;
+  /* The wooden frame of cards and sheets */
+  --frame: 0 0 0 5px #7c5636, 0 0 0 7px #55371f;
+
+  --display: 'Bitter', Georgia, serif;
+  --text: 'Atkinson', 'Segoe UI', sans-serif;
+  --size-body: 1rem;
+  --size-label: 0.875rem;
+  --size-title: 1.375rem;
+
+  --gap: 8px;
+  --edge: 12px;
+  --touch: 48px;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.25, 1);
+  --quick: 160ms;
+
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+}
+:root.large-text { font-size: 118.75%; }
+:root.high-contrast { --shell: #ffffff; --ink: #06191d; --ink-soft: #06191d; --line: #06191d; }

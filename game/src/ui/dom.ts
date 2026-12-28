@@ -1,0 +1,62 @@
+import { heldUrl, hold, persist } from '../art/assets.ts'
+
+type Child = Node | string | null | undefined
+type Props = Record<string, string | number | boolean | undefined | ((event: never) => void)>
+
+/** Creates an element. Functions such as `onclick` become listeners, `text` sets the content, everything else is an attribute. */
+export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
+  const element = document.createElement(tag)
+  for (const [name, value] of Object.entries(props)) {
+    if (value === undefined || value === false) continue
+    if (typeof value === 'function') element.addEventListener(name.slice(2), value as EventListener)
+    else if (name === 'text') element.textContent = String(value)
+    else element.setAttribute(name, value === true ? '' : String(value))
+  }
+  for (const child of children) if (child !== null && child !== undefined) element.append(child)
+  return element
+}
+
+export function fragment(html: string): Element {
+  const template = document.createElement('template')
+  template.innerHTML = html
+  return template.content.firstElementChild!
+}
+
+/** A picture from the memory. One that is not there yet appears when it has come. */
+export function picture(url: string, className = ''): HTMLImageElement {
+  const src = heldUrl(url)
+  const image = h('img', { src, class: className, alt: '', draggable: 'false' })
+  if (!src) {
+    // The first request starts before insertion. Only a picture still on the page needs retries.
+    let first = true
+    void persist(async () => {
+      if (!first && !image.isConnected) return
+      first = false
+      await hold(url)
+      image.src = heldUrl(url)!
+    })
+  }
+  return image
+}
+
+let keysUsed = false
+addEventListener('keydown', () => { keysUsed = true }, { capture: true })
+addEventListener('pointerdown', () => { keysUsed = false }, { capture: true })
+/** Moves the focus for keys and screen readers. Its ring is only drawn for a player who uses keys. */
+export function focusOn(element: HTMLElement | null): void {
+  element?.focus(keysUsed ? { preventScroll: true } : { preventScroll: true, focusVisible: false })
+}
+
+let live: HTMLElement | null = null
+/** Speaks a short sentence to screen readers. */
+export function announce(text: string): void {
+  if (!live) {
+    live = h('div', { class: 'unseen', role: 'status', 'aria-live': 'polite' })
+    document.body.append(live)
+  }
+  live.textContent = ''
+  const target = live
+  requestAnimationFrame(() => { target.textContent = text })
+}
+
+export const plural = (count: number, one: string): string => `${count} ${one}${count === 1 ? '' : 's'}`

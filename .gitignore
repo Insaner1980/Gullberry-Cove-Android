@@ -1,0 +1,14 @@
+.gradle/
+.idea/
+local.properties
+**/build/
+**/node_modules/
+game/dist/
+game/test-results/
+*.jks
+*.keystore
+*.db*
+.env
+.kotlin/
+reports/
+.scannerwork/

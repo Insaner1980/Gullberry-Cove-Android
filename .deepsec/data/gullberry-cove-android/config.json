@@ -1,0 +1,1 @@
+{"ignorePaths":["reports/**",".gradle/**",".kotlin/**","**/build/**","game/dist/**","**/node_modules/**","local.properties"]}
