@@ -3,7 +3,7 @@ buildscript {
         constraints {
             // Patch vulnerable transitive build-tool libraries found by dependency-check.
             classpath("com.fasterxml.jackson.core:jackson-core:2.23.0")
-            classpath("com.fasterxml.jackson.core:jackson-databind:2.23.0")
+            classpath("com.fasterxml.jackson.core:jackson-databind:2.23.1")
             classpath("org.jsoup:jsoup:1.24.1")
             classpath("org.json:json:20260814")
             classpath("com.google.guava:guava:33.8.0-jre")
