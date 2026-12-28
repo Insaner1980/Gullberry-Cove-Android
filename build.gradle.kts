@@ -5,7 +5,7 @@ buildscript {
             classpath("com.fasterxml.jackson.core:jackson-core:2.23.0")
             classpath("com.fasterxml.jackson.core:jackson-databind:2.23.0")
             classpath("org.jsoup:jsoup:1.24.1")
-            classpath("org.json:json:20260814")
+            classpath("org.json:json:20261213")
             classpath("com.google.guava:guava:33.8.0-jre")
             classpath("org.apache.commons:commons-lang3:3.22.0")
             classpath("org.bitbucket.b_c:jose4j:0.9.7")
