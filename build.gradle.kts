@@ -12,7 +12,9 @@ buildscript {
             classpath("org.bouncycastle:bcpkix-jdk18on:1.87")
             classpath("org.bouncycastle:bcprov-jdk18on:1.87")
             classpath("org.jdom:jdom2:2.0.6.1")
-            classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0")
+            // CodeQL 2.27.5 cannot extract Kotlin 2.5 yet.
+            val kotlinVersion = if (providers.environmentVariable("CODEQL_EXTRACTOR_JAVA_ROOT").isPresent) "2.4.21" else "2.5.0"
+            classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlinVersion")
         }
     }
 }
