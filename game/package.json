@@ -5,7 +5,7 @@
   "type": "module",
   "description": "A game about finding three of a kind and bringing an island back to life, season after season.",
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "node node_modules/typescript-compiler/bin/tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run --maxWorkers=2",
     "validate:content": "node scripts/validate-content.ts",
@@ -25,7 +25,7 @@
     "ast-v8-to-istanbul": "^1.1.1",
     "eslint": "^10.17.0",
     "fflate": "^0.8.4",
-    "typescript": "^6.0.3",
+    "typescript-compiler": "npm:typescript@^7.1.2",
     "typescript-eslint": "^8.77.0",
     "vite": "^8.4.6",
     "vitest": "^5.1.2"
