@@ -8,6 +8,11 @@ plugins {
     alias(libs.plugins.dependency.check)
 }
 
+// The local CodeQL runner invokes clean. Keep signed bundles and normal test results intact.
+if (providers.environmentVariable("CODEQL_EXTRACTOR_JAVA_ROOT").isPresent) {
+    layout.buildDirectory.set(rootProject.layout.buildDirectory.dir("codeql/app"))
+}
+
 val game = rootProject.layout.projectDirectory.dir("game")
 val npm = if (System.getProperty("os.name").startsWith("Windows")) listOf("cmd", "/c", "npm.cmd") else listOf("npm")
 val installGame = tasks.register<Exec>("installGame") {
@@ -74,7 +79,7 @@ android {
         }
     }
     buildFeatures { buildConfig = true }
-    sourceSets["main"].assets.directories.add("build/generated/gameAssets")
+    sourceSets["main"].assets.directories.add(layout.buildDirectory.dir("generated/gameAssets").get().asFile.absolutePath)
 }
 ktlint {
     version.set(libs.versions.ktlint)
