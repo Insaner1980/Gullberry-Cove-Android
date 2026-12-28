@@ -2,7 +2,7 @@ buildscript {
     dependencies {
         constraints {
             // Patch vulnerable transitive build-tool libraries found by dependency-check.
-            classpath("com.fasterxml.jackson.core:jackson-core:2.23.0")
+            classpath("com.fasterxml.jackson.core:jackson-core:2.23.1")
             classpath("com.fasterxml.jackson.core:jackson-databind:2.23.1")
             classpath("org.jsoup:jsoup:1.24.1")
             classpath("org.json:json:20260814")
@@ -12,7 +12,9 @@ buildscript {
             classpath("org.bouncycastle:bcpkix-jdk18on:1.87")
             classpath("org.bouncycastle:bcprov-jdk18on:1.87")
             classpath("org.jdom:jdom2:2.0.6.1")
-            classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0")
+            // CodeQL 2.27.5 cannot extract Kotlin 2.5 yet.
+            val kotlinVersion = if (providers.environmentVariable("CODEQL_EXTRACTOR_JAVA_ROOT").isPresent) "2.4.21" else "2.5.0"
+            classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlinVersion")
         }
     }
 }
