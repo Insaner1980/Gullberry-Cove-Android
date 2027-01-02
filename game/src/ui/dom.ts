@@ -39,6 +39,28 @@ export function picture(url: string, className = ''): HTMLImageElement {
   return image
 }
 
+export const nextFrame = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => done()))
+
+/** Long enough for any phone. Without it a picture that never arrives would keep the player waiting for ever. */
+const UNSEEN = 3000
+/** Settles when this picture is on the screen. Call it before the picture is put on the page. The browser tells
+ * when a frame with the picture in it is handed over, which can be many frames after the page was changed. */
+export async function onScreen(picture: HTMLImageElement): Promise<void> {
+  let reports: PerformanceObserver | undefined
+  if (PerformanceObserver.supportedEntryTypes.includes('element')) {
+    picture.setAttribute('elementtiming', 'awaited')
+    await new Promise<void>((done) => {
+      reports = new PerformanceObserver((list) => { if (list.getEntries().some((entry) => (entry as PerformanceEntry & { element?: Element | null }).element === picture)) done() })
+      reports.observe({ type: 'element' })
+      setTimeout(done, UNSEEN)
+    })
+    reports?.disconnect()
+  }
+  // The phone still draws that frame after it has been handed over. A frame can't begin before that is done.
+  await nextFrame()
+  await nextFrame()
+}
+
 let keysUsed = false
 addEventListener('keydown', () => { keysUsed = true }, { capture: true })
 addEventListener('pointerdown', () => { keysUsed = false }, { capture: true })

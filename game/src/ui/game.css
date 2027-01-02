@@ -23,9 +23,21 @@
 }
 .board::before { top: -25px; left: -25px; }
 .board::after { bottom: -25px; right: -25px; transform: rotate(180deg); }
-.board:is([data-season='autumn'], [data-season='sunset']) { --garland: 100% 0; }
-.board:is([data-season='winter'], [data-season='aurora']) { --garland: 0 100%; }
-.board:is([data-season='heather'], [data-season='night'], [data-season='mist']) { --garland: 100% 100%; }
+.board:not([data-season='heather'])::before, .board:not([data-season='heather'])::after {
+  background: url('/art/ui/keepsakes.webp') var(--sprig, 100%) 100% / 400% 400%;
+  width: clamp(48px, 14vmin, 88px);
+}
+.board[data-season='spring'] { --sprig: 0%; filter:saturate(1.13) brightness(1.07); }
+.board[data-season='autumn'] { --sprig: 33.333%; filter: saturate(1.18) hue-rotate(-9deg); }
+.board:is([data-season='winter'], [data-season='aurora']) {
+  --sprig: 66.667%; filter: saturate(.58);
+  box-shadow: inset 0 8px 7px #f4ffffed, inset 0 -4px 5px #effaffbf, 0 0 7px #c4f6ff;
+}
+.board[data-season='aurora'] { box-shadow: inset 0 6px 6px #efffff, 0 0 14px #4deac2; }
+.board[data-season='heather'] { --garland: 100% 100%; }
+.board[data-season='night'] { --sprig: 0%; filter: brightness(.91) hue-rotate(-9deg); }
+.board[data-season='sunset'] { --sprig: 33.333%; box-shadow: inset 0 0 24px #ffc9679c, 0 0 8px #ffbd52; }
+.board[data-season='mist'] { filter: saturate(.62) brightness(1.13); }
 .opening-shell { position: absolute; top: 0; left: 0; filter: drop-shadow(0 0 10px #ffe375); }
 .tile.matching .face { outline: 3px solid #ffe480; outline-offset: -2px; }
 /* One small composited layer for the flash and its five sparks. */
@@ -47,20 +59,32 @@
   .board::before { top: -9px; left: -9px; }
   .board::after { bottom: -9px; right: -9px; }
 }
-/* Reduced motion sets a short duration even on elements at rest. Never measure a returning tray mid-transition. */
+/* Never measure a returning tray mid-transition. */
 #game:not(.won) :is(.board, .level-foot, .table, .level-hud) { transition-property: none; }
 .won .board, .won .level-foot { transform: translateY(110vh); transition: transform 600ms cubic-bezier(0.6, 0, 0.9, 0.5); }
+.won.quick-exit .level-foot, .won .board.quick-exit { visibility: hidden; transition: none; }
 
 .level-foot { grid-area: foot; display: flex; align-items: center; justify-content: center; gap: 18px; }
-.tray-shelf { --slot: min(76px, calc((100vw - 24px - 44px) / 7)); display: flex; gap: 4px; padding: 8px 10px; border-radius: 18px; background: linear-gradient(#34858b, #104552); box-shadow: inset 0 2px 0 #9dd5c9, 0 0 0 2px #ffd287, 0 0 0 4px #633919, 0 8px 16px rgba(20, 20, 10, 0.5); }
-.slot { position: relative; width: var(--slot); height: var(--slot); border-radius: 12px; background: linear-gradient(#0c303e,#1d5158); box-shadow: inset 0 3px 7px #071e29dc, 0 1px 0 #84bdac; }
-/* One or two free places left */
-.tray-shelf.danger { position:relative; }
-.tray-shelf.danger::after {
-  content:''; position:absolute; inset:0; border-radius:inherit; pointer-events:none;
-  box-shadow:inset 0 2px 0 #ffb09a, 0 0 0 4px var(--alarm), 0 0 16px 4px #ff4a28a8;
-  animation: danger 850ms ease-in-out infinite;
+.tray-shelf {
+  position: relative;
+  --slot: min(76px, calc((100vw - 24px - 44px) / 7));
+  display: flex; gap: 4px; padding: 8px 10px; border-radius: 18px;
+  background: var(--walnut);
+  box-shadow: inset 0 2px 0 #eeb86f, inset 0 -2px 0 #bd782f, 0 0 0 2px #ffe09a, 0 0 0 4px #84441c, 0 5px 8px #160c08a8;
 }
+.slot {
+  position: relative; width: var(--slot); height: var(--slot); border-radius: 22%;
+  background: #084a50 url('/art/ui/cloth.webp') center / 130px; background-blend-mode: soft-light;
+  box-shadow: inset 0 3px 6px #011b21, inset 0 0 0 1px #03313a, 0 1px 0 #c28a4f;
+}
+/* Keep the warning separate from the textured shelf, even without animation. */
+.tray-shelf::after {
+  content:''; position:absolute; inset:0; border-radius:inherit; pointer-events:none;
+  box-shadow:inset 0 2px 0 #ffb09a, 0 0 0 4px var(--alarm);
+  will-change:opacity;
+}
+.tray-shelf:not(.danger)::after { opacity:0; }
+.tray-shelf.danger::after { animation: danger 850ms ease-in-out infinite; }
 .tray-shelf.last::after { animation-duration:500ms; }
 @keyframes danger { 50% { opacity:.22; } }
 .reduce-motion .tray-shelf.danger::after { animation:none; }
@@ -82,36 +106,53 @@
 .helper-count { position: absolute; right: -7px; top: -9px; min-width: 27px; height: 27px; padding: 0 6px; display: flex; align-items: center; justify-content: center; gap: 2px; border-radius: 14px; background: var(--honey); color: var(--bark); border: 2px solid #fff4dc; font: 800 var(--size-label)/1 var(--display); }
 .helper-count img { width: 15px; height: 15px; }
 
+/* Lies over the loading sign, for the browser skips what is covered. It must be drawn, but nobody can see one part in a hundred. */
+.rehearsal-stage { --thick: 7px; position: fixed; inset: 0; z-index: 5000; contain: strict; opacity: .01; pointer-events: none; }
+/* Each in a layer of its own, as in play. */
+.rehearsal-stage > * { will-change: transform; }
+.rehearsal-stage > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+
 /* Tiles */
+/* Keep moving tiles and the tide separate. The purse can paint with the toolbar. */
+#game:not(.home, .won) :is(.tile, .covered-pile, .tray-shelf, .gull, .helper, .tide i, .tide-count, .combo) { will-change: transform; }
 .table { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.covered-pile { position: absolute; pointer-events: none; }
+#game .table.batched .tile.covered { opacity: 0; will-change: auto; }
+/* The canvas already paints these faces. Keep the buttons and their hit areas. */
+.table.batched .tile.covered .face, .table.batched .tile.covered::before { display: none; }
 .table.gone { opacity: 0; transition: opacity 200ms; }
-.tile { position: absolute; left: 0; top: 0; width: var(--tile); height: var(--tile); pointer-events: auto; touch-action: none; border-radius: 18%; transition: transform var(--fly) cubic-bezier(0.3, 0.9, 0.35, 1); will-change: transform; }
+.tile { position: absolute; left: 0; top: 0; width: var(--tile); height: var(--tile); pointer-events: auto; touch-action: none; border-radius: 18%; transition: transform var(--fly) cubic-bezier(0.3, 0.9, 0.35, 1); }
 .still .tile { transition-property: none; }
-.to-come { display: none; }
 .face {
   position: absolute; inset: 1.5%; display: grid; place-items: center; border-radius: 17%;
   /* The shade inside the edges is made of gradients. A blurred inner shadow looks the same, but froze a slow phone for almost a second when a level began. */
-  --paper: radial-gradient(ellipse at 37% 22%, #fffffc 15%, #fff8e9 59%, #f6e2bd 81%, #d7ad7d);
+  --paper: radial-gradient(ellipse at 37% 22%, #fffef9ad 15%, #fff6df77 59%, #f4dbb6cc 81%, #d7ad7d), url('/art/ui/paper.webp') center / 140px;
 
   background: linear-gradient(147deg, #fff8, transparent 30%, #fff0 72%, #d2873c24), var(--paper);
   box-shadow: inset 0 2px 0 1px #fffef9, inset 0 -3px 0 1px #e6bf8c, inset 0 0 0 2px #f7debd,
     0 calc(var(--thick) * .43) 0 #e7c698, 0 calc(var(--thick) * .64) 0 #8e6945, 0 var(--thick) 0 #b8834d,
-    0 calc(var(--thick) + 2px) 0 1px #532f20, 0 calc(var(--tile) * 0.1) 7px #23100699;
+    0 calc(var(--thick) + 2px) 0 1px #532f20, 1px calc(var(--tile) * 0.12) 6px #231006ac;
 
+}
+/* The common face and its shadows are baked once. Special finishes keep their own paper. */
+.tile:not(.wished, .gift, .secret, .gilded, [data-wrap='ice']) .face {
+  box-shadow: none;
+  background: none;
+  border-image: url('./tile-base.png') 0 fill / 0 / calc(var(--tile) * .2425);
 }
 .tile:not(.covered, .secret, [data-wrap]) .face::after {
   content: ''; position: absolute; inset: 4%; border-radius: 15%; pointer-events: none;
   background: radial-gradient(ellipse 52% 15% at 32% 4%, #ffffffe0, transparent),
     linear-gradient(143deg, #fff5, #fff1 28%, transparent 29%);
-  box-shadow: inset 0 0 0 1px #b58b542b, inset 0 1px 0 #ffffffe6;
+  box-shadow: inset 0 0 0 1px #ba854344, inset 0 1px 0 #ffffffe6, inset 0 -2px 0 #fff8e299;
 }
 .tile.gilded:not(.secret) .face { --paper: radial-gradient(#fff5b4 26%, #ffc636 73%, #f39508); outline: 2px solid #ffdb66; }
-.tile.gilded:not(.secret, [data-wrap]) .face::before { content: ''; position: absolute; right: 3%; top: 2%; width: 26%; aspect-ratio: 1; background: #fff; clip-path: polygon(50% 0,62% 36%,100% 50%,62% 64%,50% 100%,38% 64%,0 50%,38% 36%); }
+.tile.gilded:not(.secret, [data-wrap]) .face::before { content: ''; position: absolute; right: 2%; top: 1%; width: 31%; aspect-ratio: 1; background: radial-gradient(white 38%, #fff8cc 39%, #ab5300 65%); z-index: 1; clip-path: polygon(50% 0,62% 36%,100% 50%,62% 64%,50% 100%,38% 64%,0 50%,38% 36%); }
 @media (min-width: 700px) and (hover: hover) {
   .tile:not(.covered, .secret, .shelved) .face img:first-child { filter: drop-shadow(0 2px 1px #63300940); }
 }
 .face img { width: 85%; height: 85%; object-fit: contain; pointer-events: none; }
-.covered::before { content:''; position:absolute; z-index:1; inset:1.5% 1.5% -4%; border-radius:17%; background:#1b1416ab; }
+.covered::before { content:''; position:absolute; z-index:1; inset:1.5% 1.5% -4%; border-radius:17%; background:linear-gradient(#1b14169e,#100d17b5); }
 @media(hover:hover) { .tile:not(.covered, .shelved):hover .face { filter: brightness(1.06); translate: 0 -3px; } }
 .shelved { pointer-events: none; }
 .gift .face { --paper: linear-gradient(160deg, #ffe9a3, #f7bf4d); }
@@ -172,7 +213,8 @@
   .level .purse { font-size: 1rem; padding-right: 8px; }
   .level .purse img { width: 23px; height: 23px; }
   .level .level-title { font-size: 1rem; border-width: 8px 12px; }
-  .level-word:has(~ .mood) { display: none; }
+  @media (max-width: 779px) { .level-word:has(~ .mood) { display: none; } }
+  .zoomed .level-word:has(~ .mood) { display: none; }
   .level-title .mood { margin-left: 4px; padding-inline: 4px; }
   .tray-shelf { --slot: min(50px, (100vw - 304px) / 7); padding: 5px 8px; }
   .level-foot { gap: 14px; }
@@ -191,23 +233,23 @@
 .secret .face { --paper: linear-gradient(transparent 82%, #b3452f 82% 88%, transparent 88%), linear-gradient(100deg, #dcae74, #c08a50 55%, #cf9c62); }
 .secret .face::before { content: '?'; position: absolute; inset: -6% 0 0; display: grid; place-items: center; font: 800 calc(var(--tile) * 0.6)/1 var(--display); color: #fff1d0; }
 .secret .face img { visibility: hidden; }
-[data-wrap='rope'] .face::before, [data-wrap='rope'] .face::after { content: ''; position: absolute; inset: 42% -2%; border-radius: 40%; background: repeating-linear-gradient(115deg, #d9b26f 0 5px, #8d6430 5px 7px); box-shadow: 0 2px 4px rgba(40, 18, 4, 0.55); transform: rotate(38deg); }
+[data-wrap='rope'] .face::before, [data-wrap='rope'] .face::after { content: ''; position: absolute; inset: 42% -2%; border-radius: 40%; background: repeating-linear-gradient(115deg, #f3ce88 0 5px, #653719 5px 7px); box-shadow: 0 2px 4px rgba(40, 18, 4, 0.55); transform: rotate(38deg); }
 [data-wrap='rope'] .face::after { transform: rotate(-38deg); }
 :is([data-wrap='rope'], [data-wrap='lock']):not(.covered) .face { filter: brightness(0.86); }
-[data-wrap='ice'] .face { --paper: linear-gradient(160deg, #f4fcff, #b9e3f3 70%, #86c4e0); }
+[data-wrap='ice'] .face { --paper: linear-gradient(160deg, #f4fcff, #9cdef8 70%, #499eca); }
 [data-wrap='ice'] .face::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(130deg, rgba(255, 255, 255, 0.75) 12%, rgba(178, 224, 244, 0.42) 34%, rgba(120, 192, 226, 0.5)); }
 .face .wrap-art { position: absolute; z-index: 1; }
 .face .ice { inset: auto auto -5% -6%; width: 92%; height: 92%; }
-.face .lock { inset: auto 0 -8%; margin: auto; width: 60%; height: 60%; filter: drop-shadow(0 2px 2px rgba(40, 18, 4, 0.7)); }
+.face .lock { inset: auto 0 -8%; margin: auto; width: 65%; height: 65%; filter: drop-shadow(0 2px 2px rgba(40, 18, 4, 0.7)); }
 /* The key shines through whatever lies on it. */
 .face .key { inset: -10% -10% auto auto; width: 66%; height: 66%; filter: drop-shadow(0 0 5px #fff3b0) drop-shadow(0 2px 1px rgba(40, 18, 4, 0.8)); }
 .covered[data-wrap='key'] .face { filter: brightness(0.74); }
 .flying-key { position: absolute; left: -26px; top: -26px; width: 52px; height: 52px; object-fit: contain; filter: drop-shadow(0 0 8px var(--glow)); }
 .tide { position: absolute; z-index: 1500; overflow: hidden; border-radius: 0 0 14px 14px; }
 .tide i { position: absolute; inset: 0; translate: 0 82%; transition: translate 900ms cubic-bezier(0.4, 0, 0.3, 1); background: linear-gradient(rgba(46, 158, 184, 0.62), rgba(14, 84, 112, 0.82)) 0 13px no-repeat; }
-.tide i::before { content: ''; position: absolute; left: -96px; right: 0; top: 0; height: 14px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 14'%3E%3Cpath d='M0 14V7Q12-3 24 7T48 7 72 7 96 7V14Z' fill='%232e9eb8' fill-opacity='.62'/%3E%3Cpath d='M0 7Q12-3 24 7T48 7 72 7 96 7' fill='none' stroke='%23fff' stroke-width='3'/%3E%3C/svg%3E") 0 0 / 96px 14px; animation: ripple 3.6s linear infinite; }
+.tide i::before { content: ''; position: absolute; left: -96px; right: 0; top: 0; height: 14px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 14'%3E%3Cpath d='M0 14V7Q12-3 24 7T48 7 72 7 96 7V14Z' fill='%232e9eb8' fill-opacity='.62'/%3E%3Cpath d='M0 7Q12-3 24 7T48 7 72 7 96 7' fill='none' stroke='%23fff' stroke-width='3'/%3E%3C/svg%3E") 0 0 / 96px 14px; transition: transform 900ms ease-out; }
 .tide.high i { translate: 0 0; }
-@keyframes ripple { to { transform: translateX(96px); } }
+.tide.high i::before { transform: translateX(24px); }
 .tide-count { position: absolute; z-index: 1600; transform: translate(-50%, -62%); display: flex; align-items: center; gap: 6px; margin: 0; padding: 3px 13px 4px 9px; border-radius: 14px; white-space: nowrap; color: #fff; background: #17637c; box-shadow: 0 0 0 2px #bfe9f2, 0 3px 8px rgba(10, 30, 36, 0.5); font: 700 var(--size-label)/1.3 var(--display); }
 .tide-count .icon { width: 20px; height: 20px; }
 .tide[hidden], .tide-count[hidden] { display: none; }
@@ -270,8 +312,6 @@
   .purse img { width: 24px; height: 24px; }
   .play { font-size: 1.1875rem; }
 }
-/* On a narrow phone the pile comes first. The sound can be turned off in the settings. */
-@media (max-width: 420px) { .mute { display: none; } }
 /* Sign, coins and button stay on one line, so the finds keep their size. */
 @media (max-width: 360px) {
   #game:not(.home, .won) .level-tools { flex: 1; justify-content: flex-end; gap: 4px; }

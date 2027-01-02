@@ -10,5 +10,12 @@ if (-not (Test-Path -LiteralPath $entryPoint -PathType Leaf)) {
     Write-Error 'Android-check is missing. Set ANDROID_CHECK_HOME to its installation directory.'
     exit 2
 }
-& $entryPoint -ProjectCheckCommand build-check -Root $projectRoot -ProjectId gullberry-cove-android @args
-exit $LASTEXITCODE
+try {
+    $ErrorActionPreference = 'Stop'
+    $global:LASTEXITCODE = 2
+    & $entryPoint -ProjectCheckCommand build-check -Root $projectRoot -ProjectId gullberry-cove-android @args
+    exit $LASTEXITCODE
+} catch {
+    Write-Error $_ -ErrorAction Continue
+    exit 2
+}

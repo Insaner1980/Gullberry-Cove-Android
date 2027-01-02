@@ -5,6 +5,7 @@ import { almostLost, almostWon, at, enter, expect, freeTiles, loaded, open, pres
 
 async function daily(page: Page, action: string): Promise<void> {
   await press(page, /^Logbook/)
+  await press(page, /^Daily$/)
   await press(page, action)
   await ready(page)
   await expect(page.locator('.daily-score')).toBeVisible()
@@ -70,6 +71,7 @@ test('turning the clock back keeps the same challenge, score and prize status', 
   const progress = at(12, { daily: { day: '2026-12-27', game: null, best: 870 } })
   await open(page, './', progress)
   await press(page, /^Logbook/)
+  await press(page, /^Daily$/)
   await expect(page.getByText('27 Dec 2026')).toBeVisible()
   await expect(page.getByText('Best today: 870 points')).toBeVisible()
   await press(page, 'Beat my score')
@@ -89,6 +91,7 @@ test('a full daily shelf offers a free retry without resetting the island streak
   await tapTile(page, last)
   await expect(page.locator('.end-card')).toContainText('The shelf is full')
   await expect(page.locator('.end-card button')).toHaveCount(2)
+  await expect(page.locator('.notice')).toBeEmpty()
   await press(page, 'Try again')
   await ready(page)
   await expect(page.locator('.daily-score')).toHaveText('0 pts')
@@ -101,6 +104,28 @@ test('a full daily shelf offers a free retry without resetting the island streak
   expect((await saved(page)).daily.day).toBe('2026-12-27')
 })
 
+test('enlarged logbook text leaves room for the daily title and coin rewards', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 })
+  await open(page, './', at(71))
+  await press(page, /^Logbook/)
+  await page.addStyleTag({ content: 'html { font-size: 200% !important }' })
+  await page.evaluate(() => document.fonts.ready)
+  for (const [width, height] of [[320, 568], [568, 320]] as const) {
+    await page.setViewportSize({ width, height })
+    await press(page, /^Daily$/)
+    const lines = await page.locator('.daily-art h3').evaluate(e => e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight))
+    expect(Math.round(lines)).toBeLessThanOrEqual(2)
+    await press(page, /^Awards/)
+    const coins = page.locator('.award-info .coins')
+    await expect(coins.first()).toBeVisible()
+    expect(await coins.evaluateAll(items => items.every(item => {
+      const prize = item.getBoundingClientRect()
+      const bar = item.parentElement!.querySelector('progress')!.getBoundingClientRect()
+      return prize.top >= bar.bottom || prize.left >= bar.right
+    }))).toBe(true)
+  }
+})
+
 test('a level win unlocks a movable award once and shows the record after reopening', async ({ page }) => {
   const { progress, last } = almostWon(10)
   progress.settings.reduceMotion = 'on'
@@ -110,7 +135,9 @@ test('a level win unlocks a movable award once and shows the record after reopen
   await page.locator('.end-card').waitFor()
   await press(page, 'To the island')
   await press(page, /^Logbook/)
-  await press(page, /^Awards/)
+  await expect(page.getByRole('button', { name: /^Awards/ })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.book-award.featured .goal')).toBeVisible()
+  await expect(page.locator('.book-award.featured .prize-name')).toHaveText('Miniature rose cottage')
   await press(page, 'Collect Miniature rose cottage')
   await expect(page.locator('.book-award').first()).toContainText('Placed on your island')
   await page.reload()

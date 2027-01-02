@@ -13,15 +13,25 @@ The import included local changes in `index.html`, `package.json`, `src/audio/au
 Use JDK 21, Node 26 with npm, Android SDK 37.2 and Edge for Playwright. Set the SDK location in Android Studio or ANDROID_HOME. Gradle installs the locked game dependencies, builds the Android Vite profile and syncs its output. Run game tests and Gradle builds sequentially because both replace the same Vite output.
 
 ```powershell
-Set-Location game
-npm ci
-npm run typecheck
-npm run lint
-npm test
-npm run validate:content
-npm run test:e2e
-Set-Location ..
+Push-Location game
+try {
+    npm ci
+    if ($LASTEXITCODE) { throw 'npm ci failed' }
+    npm run typecheck
+    if ($LASTEXITCODE) { throw 'npm run typecheck failed' }
+    npm run lint
+    if ($LASTEXITCODE) { throw 'npm run lint failed' }
+    npm test
+    if ($LASTEXITCODE) { throw 'npm test failed' }
+    npm run validate:content
+    if ($LASTEXITCODE) { throw 'npm run validate:content failed' }
+    npm run test:e2e
+    if ($LASTEXITCODE) { throw 'npm run test:e2e failed' }
+} finally {
+    Pop-Location
+}
 .\gradlew.bat --no-daemon :app:testDebugUnitTest :app:lintDebug :app:lintRelease :app:assembleDebug :app:assembleDebugAndroidTest
+if ($LASTEXITCODE) { throw 'Gradle verification failed' }
 .\build-release.ps1
 ```
 

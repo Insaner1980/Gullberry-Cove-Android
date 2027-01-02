@@ -78,13 +78,12 @@ export class Maker {
       }
     }
   }
-  get(level: number, ease: number, deals: number, background = false): Promise<Level> {
+  get(level: number, ease: number, deals: number, background: boolean | 'soon' = false): Promise<Level> {
     const key = `${level}/${deals}/${ease}`
-    this.discardOlder(key, level, deals, background)
-    if (!background) {
-      this.previews.delete(key)
-      if (!this.ready.has(key)) this.priority = key
-    }
+    this.discardOlder(key, level, deals, !!background)
+    if (!background) this.previews.delete(key)
+    // A nearly finished save needs the next deal soon, but help can still change its difficulty.
+    if (background !== true && !this.ready.has(key)) this.priority = key
     let level$ = this.prepared(key)
     if (!level$) {
       const preview = background ? new AbortController() : undefined
@@ -150,11 +149,11 @@ export class Maker {
         }, 0)
         return
       }
-      worker.onmessage = ({ data }: MessageEvent<Score | number>) => {
+      worker.onmessage = ({ data }: MessageEvent<Score | Omit<Score, 'tiles'>>) => {
         worker.onmessage = worker.onerror = null
         const { trial } = task.work
-        if (typeof data !== 'number') task.resolve(data)
-        else if ('tiles' in trial) task.resolve({ tiles: trial.tiles, wins: data })
+        if ('tiles' in data) task.resolve(data)
+        else if ('tiles' in trial) task.resolve({ tiles: trial.tiles, ...data })
         this.dispatch()
       }
       worker.onerror = () => {

@@ -4,17 +4,25 @@ import { FOLEY_RATE, hasFoley, renderFoley, type FoleyName } from './foley.ts'
 import { VOICES } from './voices.ts'
 
 type SuspendReason = 'overlay' | 'ad' | 'gesture'
-export type Cue = 'pearl' | 'escape' | 'splash' | 'chest' | 'rope' | 'ship' | 'foghorn' | 'reject' | 'undo' | 'win' | 'reveal' | 'coin' | 'page' | 'chirp' | 'bench' | 'place' | 'alarm' | 'lost' | 'thaw' | 'unlock' | 'tide'
+export type Cue = 'pearl' | 'escape' | 'splash' | 'chest' | 'rope' | 'ship' | 'foghorn' | 'reject' | 'undo' | 'shuffle' | 'win' | 'reveal' | 'coin' | 'page' | 'chirp' | 'bench' | 'place' | 'preview' | 'alarm' | 'lost' | 'thaw' | 'unlock' | 'tide' | 'ferry' | 'arrival'
 
 /** D major pentatonic over two octaves. A streak of sets climbs it. */
 const SCALE = [293.66, 329.63, 369.99, 440, 493.88, 587.33, 659.26, 739.99, 880, 987.77]
 const SONGS = ['harbour', 'puzzle', 'dance', 'lights', 'winter', 'crossing', 'hilda'] as const
-type Song = (typeof SONGS)[number]
+type Song = (typeof SONGS)[number] | 'pinewood'
 const SEASONAL: Partial<Record<Look, Song>> = { winter: 'winter', aurora: 'lights', night: 'dance' }
 const SAMPLES = ['glass', 'wood', 'porcelain', 'ice', 'rope', 'chest', 'splash', 'cheer', 'victory'] as const
-type Sample = (typeof SAMPLES)[number]
+export const LANDMARK_SOUNDS = ['waterwheel', 'sauna', 'north-pier'] as const
+const PINE_SAMPLES = [...LANDMARK_SOUNDS, 'ferry', 'pinewood-arrival'] as const
+type Sample = (typeof SAMPLES | typeof PINE_SAMPLES)[number]
 const THEME = 'cove', SHORE = 'shore'
-export const RECORDINGS = [...SONGS, ...SAMPLES, THEME, SHORE]
+export const RECORDINGS = [...SONGS, ...SAMPLES, THEME, SHORE, ...PINE_SAMPLES, 'pinewood', 'pine-lake']
+// Match sustained sounds to the short knocks without normalizing away their attacks.
+const TRIM: Partial<Record<FoleyName, number>> = {
+  cuckoo: 0.35, violin: 0.42, teddy: 0.52, bicycle: 0.58, gramophone: 0.6,
+  accordion: 0.65, top: 0.7, telephone: 0.7, bell: 0.65, anchor: 0.8, radio: 0.84,
+  hat: 1.24, tile: 1.25, oar: 1.2, stool: 1.2, teacup: 1.15,
+}
 const MATERIAL: Record<string, Sample> = {
   bottle: 'glass', jar: 'glass', vase: 'glass', pane: 'glass', float: 'glass',
   jug: 'porcelain', teacup: 'porcelain', plate: 'porcelain', bowl: 'porcelain', tile: 'porcelain',
@@ -33,6 +41,11 @@ export class Sound {
   private master!: GainNode
   private effects!: GainNode
   private ambience!: GainNode
+  private coast?: GainNode
+  private lake?: GainNode
+  private pinewood = false
+  private ferryReady = false
+  private waitingFor?: Sample
   private music!: GainNode
   private bed!: GainNode
   private theme?: AudioBuffer
@@ -43,6 +56,8 @@ export class Sound {
   private lastVisit = -10
   private noise!: AudioBuffer
   private readonly takes = new Map<FoleyName, AudioBuffer>()
+  private readonly preparing = new Set<FoleyName>()
+  private renderer?: Worker
   private readonly reasons = new Set<SuspendReason>(['gesture'])
   /** Changes with the switches of the player. `apply` makes it heard. */
   private readonly settings: Settings
@@ -50,7 +65,8 @@ export class Sound {
   private readonly samples = new Map<Sample, AudioBuffer>()
   private song: Song = 'harbour'
   private current?: { source: AudioBufferSourceNode; fade: GainNode; song: Song }
-  private loading?: Song
+  private loading?: { song: Song; ready: Promise<boolean> }
+  private lastLift = -1
   private station = -1
   /** Opening the sound device can take half a second, so it happens while the game loads. Nothing plays before the first tap. */
   private readonly device: AudioContext | null
@@ -85,7 +101,14 @@ export class Sound {
       const bus = (into: AudioNode): GainNode => { const node = context.createGain(); node.gain.value = 0; node.connect(into); return node }
       const limiter = context.createDynamicsCompressor()
       limiter.threshold.value = -14
-      limiter.connect(context.destination)
+      // Round off transients that get through during the compressor's attack.
+      // Linear up to 0.8, then a parabola with zero slope at the 0.9 ceiling.
+      const output = context.createWaveShaper()
+      output.curve = Float32Array.from({ length: 201 }, (_, i) => {
+        const x = (i - 100) / 100
+        return x - Math.sign(x) * 2.5 * Math.max(0, Math.abs(x) - 0.8) ** 2
+      })
+      limiter.connect(output).connect(context.destination)
       this.master = bus(limiter)
       this.effects = bus(this.master)
       this.ambience = bus(this.master)
@@ -105,19 +128,63 @@ export class Sound {
     this.noise = context.createBuffer(1, length, context.sampleRate)
     const data = this.noise.getChannelData(0)
     for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1
-    this.startShore()
-    void this.decode(THEME).then((clip) => {
+    if (this.ferryReady) this.preload(PINE_SAMPLES)
+    void this.load(THEME).then((clip) => {
       this.theme = clip
       this.welcome()
     }).catch(() => undefined)
-    for (const name of SAMPLES) void this.decode(name).then((clip) => this.samples.set(name, clip)).catch(() => undefined)
-    void this.decode(SHORE).then((clip) => {
+    this.preload(SAMPLES)
+    this.shoreline()
+  }
+
+  private async load(name: string, wanted?: () => boolean): Promise<AudioBuffer> {
+    try { return await this.decode(name) }
+    catch (error) {
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+      if (wanted && !wanted()) throw error
+      return this.decode(name)
+    }
+  }
+
+  private preload(names: readonly Sample[]): void {
+    for (const name of names) void this.load(name).then(clip => {
+      this.samples.set(name, clip)
+      // The first touch on a landmark can also be the gesture that starts loading.
+      if (this.waitingFor === name) this.answer(name)
+    }).catch(() => undefined)
+  }
+
+  prepareFerry(): void {
+    if (this.ferryReady) return
+    this.ferryReady = true
+    if (this.noise) this.preload(PINE_SAMPLES)
+  }
+
+  private water(name: string): GainNode {
+    const context = this.context!
+    const bus = context.createGain()
+    bus.gain.value = 0
+    bus.connect(this.ambience)
+    void this.load(name).then((clip) => {
       const sea = context.createBufferSource()
       sea.buffer = clip
       sea.loop = true
-      sea.connect(this.ambience)
+      sea.connect(bus)
       sea.start()
     }).catch(() => undefined)
+    return bus
+  }
+
+  private shoreline(): void {
+    if (!this.noise || !this.context) return
+    if (this.pinewood) this.lake ??= this.water('pine-lake')
+    else if (!this.coast) {
+      this.coast = this.water(SHORE)
+      this.startShore(this.coast)
+    }
+    const now = this.context.currentTime
+    this.coast?.gain.setTargetAtTime(this.pinewood ? 0 : 1, now, 0.2)
+    this.lake?.gain.setTargetAtTime(this.pinewood ? 1 : 0, now, 0.2)
   }
 
   apply(): void {
@@ -126,7 +193,7 @@ export class Sound {
     const { effects, ambience, music } = this.settings
     const fade = (node: GainNode, value: number): void => { node.gain.setTargetAtTime(value, this.context!.currentTime, 0.12) }
     fade(this.master, this.muted ? 0 : 1)
-    fade(this.effects, effects)
+    this.effects.gain.setTargetAtTime(effects, this.context.currentTime, 0.012)
     fade(this.ambience, ambience * 0.5)
     this.music.gain.cancelScheduledValues(this.context.currentTime)
     fade(this.music, music * 0.85)
@@ -156,12 +223,19 @@ export class Sound {
     return this.context!.decodeAudioData(await response.arrayBuffer())
   }
 
-  score(look: Look, mode: 'island' | 'level' | 'hard' | 'party', accordion: boolean): void {
+  score(look: Look, mode: 'island' | 'level' | 'hard' | 'party', accordion: boolean, pinewood = false): void {
+    this.waitingFor = undefined
+    if (pinewood !== this.pinewood) {
+      this.pinewood = pinewood
+      this.endPhrase()
+      this.shoreline()
+    }
     this.zone = ''
     const seasonal = SEASONAL[look]
     if (mode === 'party') this.song = accordion ? 'hilda' : 'dance'
     else if (mode === 'hard') this.song = 'crossing'
     else if (mode === 'level') this.song = seasonal ?? 'puzzle'
+    else if (pinewood) this.song = 'pinewood'
     else this.song = SONGS[this.station] ?? (accordion ? 'hilda' : seasonal ?? 'harbour')
     this.playMusic()
     this.welcome()
@@ -201,10 +275,11 @@ export class Sound {
   }
 
   /** The small sounds belong to the scenery, independently of music and button effects. */
-  visit(x: number, y: number): void {
+  visit(x: number, y: number, pinewood = false): void {
     if (!this.audible || !this.settings.ambience) return
     const now = this.context!.currentTime
-    const zone = zoneAt(x, y)
+    const zone = !pinewood ? zoneAt(x, y) : y > 665 || (x > 630 && x < 1230 && y < 370) ? 'pier'
+      : y < 175 ? 'pines' : x < 555 && y < 335 ? 'garden' : 'village'
     if (this.zone === zone && now - this.lastVisit < 10 || now - this.lastVisit < 1.8) return
     this.lastVisit = now
     this.zone = zone
@@ -227,21 +302,22 @@ export class Sound {
     }
   }
 
-  tuneRadio(accordion: boolean): string {
+  tuneRadio(accordion: boolean): { name: string; ready?: Promise<boolean> } {
     this.endPhrase()
-    this.station = (SONGS.indexOf(this.song) + 1) % (accordion ? SONGS.length : SONGS.length - 1)
+    this.station = (SONGS.findIndex(song => song === this.song) + 1) % (accordion ? SONGS.length : SONGS.length - 1)
     this.song = SONGS[this.station]!
-    this.playMusic()
-    return ['Home waters', 'Beachcombing', 'Midsummer reel', 'Northern lights', 'First snow', 'The crossing', 'Hilda’s waltz'][this.station]!
+    const name = ['Home waters', 'Beachcombing', 'Midsummer reel', 'Northern lights', 'First snow', 'The crossing', 'Hilda’s waltz'][this.station]!
+    return { name, ready: this.playMusic() }
   }
 
   /** Only decode the selected song. A slow response must never replace a newer choice. */
-  private playMusic(): void {
+  private playMusic(): Promise<boolean> | undefined {
     const c = this.context, song = this.song
-    if (!c || this.muted || !this.settings.music || this.reasons.size || this.current?.song === song || this.loading === song) return
-    this.loading = song
-    void this.decode(song).then((buffer) => {
-      if (this.song !== song || this.current?.song === song) return
+    if (!c || !this.audible || !this.settings.music || this.current?.song === song) return
+    if (this.loading?.song === song) return this.loading.ready
+    const wanted = (): boolean => this.song === song && this.audible && this.settings.music > 0 && this.loading?.ready === ready
+    const ready: Promise<boolean> = this.load(song, wanted).then((buffer) => {
+      if (!wanted()) return false
       const now = c.currentTime
       if (this.current) {
         this.current.fade.gain.setTargetAtTime(0, now, 0.2)
@@ -255,17 +331,20 @@ export class Sound {
       source.connect(fade).connect(this.bed)
       source.start()
       this.current = { source, fade, song }
-    }).catch(() => undefined).finally(() => { if (this.loading === song) this.loading = undefined })
+      return true
+    }).catch(() => false).finally(() => { if (this.loading?.ready === ready) this.loading = undefined })
+    this.loading = { song, ready }
+    return ready
   }
 
-  private sample(name: Sample, level: number, at = 0): boolean {
+  private sample(name: Sample, level: number, at = 0, bus = this.effects): boolean {
     const buffer = this.samples.get(name)
     if (!buffer) return false
     const c = this.context!, source = c.createBufferSource(), volume = c.createGain()
     source.buffer = buffer
     volume.gain.value = level
-    if (name !== 'victory') source.playbackRate.value = 0.95 + Math.random() * 0.1
-    source.connect(volume).connect(this.effects)
+    if (name !== 'victory' && name !== 'pinewood-arrival') source.playbackRate.value = 0.95 + Math.random() * 0.1
+    source.connect(volume).connect(bus)
     source.start(c.currentTime + at)
     return true
   }
@@ -309,23 +388,35 @@ export class Sound {
 
   private get audible(): boolean { return this.context !== null && !this.muted && this.reasons.size === 0 }
 
-  /** Renders the sounds of a level ahead of time, also before the first tap, one per idle moment. */
+  /** Render ahead without blocking input. A missing or late worker leaves take() available on demand. */
   prepare(names: readonly string[]): void {
     if (this.muted || !('AudioBuffer' in window)) return
-    const waiting = names.filter((n) => hasFoley(n) && !this.takes.has(n)) as FoleyName[]
-    const next = (): void => {
-      if (this.muted) return
-      const name = waiting.pop()
-      if (!name) return
-      this.take(name)
-      setTimeout(next, 40)
+    for (const name of names) {
+      if (!hasFoley(name) || this.takes.has(name) || this.preparing.has(name)) continue
+      if (!this.renderer) {
+        let worker: Worker
+        try { worker = new Worker(new URL('./foley-worker.ts', import.meta.url), { type: 'module' }) } catch { return }
+        this.renderer = worker
+        const stop = (): void => {
+          worker.terminate()
+          this.renderer = undefined
+          this.preparing.clear()
+        }
+        worker.onerror = stop
+        worker.onmessage = ({ data }: MessageEvent<{ name: FoleyName; samples: Float32Array }>) => {
+          this.take(data.name, data.samples)
+          this.preparing.delete(data.name)
+          if (!this.preparing.size) stop()
+        }
+      }
+      this.preparing.add(name)
+      this.renderer.postMessage(name)
     }
-    next()
   }
-  private take(name: FoleyName): AudioBuffer {
+  private take(name: FoleyName, samples?: Float32Array): AudioBuffer {
     let buffer = this.takes.get(name)
     if (!buffer) {
-      const data = renderFoley(name)
+      const data = samples ?? renderFoley(name)
       buffer = new AudioBuffer({ length: data.length, sampleRate: FOLEY_RATE })
       buffer.getChannelData(0).set(data)
       this.takes.set(name, buffer)
@@ -334,6 +425,7 @@ export class Sound {
   }
   /** Plays the own sound of a find or tool, never twice in exactly the same way. */
   private foley(name: string, level: number, at = 0): void {
+    if (hasFoley(name)) level *= TRIM[name] ?? 1
     const material = MATERIAL[name]
     if (material && this.sample(material, level * 0.65, at)) level *= 0.46
     if (!hasFoley(name)) return
@@ -350,14 +442,17 @@ export class Sound {
   /** Picking a find up: its own sound, quietly. */
   lift(object: string): void {
     if (!this.audible) return
-    this.foley(object, 0.4)
-    this.sample('wood', 0.26, 0.23)
+    const now = this.context!.currentTime
+    const rapid = now - this.lastLift < 0.35
+    this.lastLift = now
+    this.foley(object, rapid ? 0.3 : 0.4)
+    if (!rapid) this.sample('wood', 0.2, 0.23)
   }
   /** A finished set: the find at full loudness, and the streak climbs one step. */
   deliver(object: string, streak: number, remaining: number): void {
     if (!this.audible) return
-    this.foley(object, 1, 0.3)
-    if (['bell', 'can', 'kettle', 'key', 'anchor', 'pail', 'spade', 'pan'].includes(object)) {
+    this.foley(object, 0.83, 0.3)
+    if (['bell', 'can', 'kettle', 'anchor', 'pail', 'spade', 'saucepan'].includes(object)) {
       for (const ratio of [1, 2.71, 4.12]) this.tone(this.effects, 793 * ratio, 0.048 / ratio, 0.28 / ratio, 0.32)
     }
     if (remaining === 3 || streak === 2) this.playTheme(12, 5.94)
@@ -374,12 +469,18 @@ export class Sound {
       this.music.gain.setTargetAtTime(this.settings.music, this.context!.currentTime, 0.2)
       this.music.gain.setTargetAtTime(this.settings.music * 0.85, this.context!.currentTime + 1.5, 0.5)
     }
-    if (step === 4) [5, 7, 9].forEach((n, i) => this.pluck(this.effects, SCALE[n]!, 0.08, 0.55 + i * 0.09))
+    if (step === 4) [5, 7, 9].forEach((n, i) => this.pluck(this.effects, SCALE[n]!, 0.055, 0.55 + i * 0.09))
   }
 
   /** Something on the island answers a tap: an animal or the lighthouse with its voice, anything else with the sound of a find. */
   answer(name: string): void {
+    this.waitingFor = undefined
     if (!this.audible) return
+    const recording = LANDMARK_SOUNDS.find(sound => sound === name)
+    if (recording) {
+      if (!this.sample(recording, 0.78)) this.waitingFor = recording
+      return
+    }
     const voice = VOICES[name]
     if (!voice) { this.foley(name, 0.7); return }
     const c = this.context!
@@ -406,6 +507,17 @@ export class Sound {
     if (!this.audible) return
     const e = this.effects
     switch (name) {
+      case 'arrival':
+        if (this.settings.music) {
+          this.endPhrase()
+          if (this.sample('pinewood-arrival', 0.74, 0, this.music)) {
+            const now = this.context!.currentTime
+            this.bed.gain.setTargetAtTime(0.13, now, 0.1)
+            this.bed.gain.setTargetAtTime(1, now + 2.85, 0.4)
+          }
+        }
+        break
+      case 'ferry': if (!this.sample('ferry', 0.54)) this.cue('foghorn'); break
       case 'escape': this.sample('wood', 0.35); [2, 5, 4, 7].forEach((n, i) => this.pluck(e, SCALE[n]!, 0.12, 0.06 * i)); break
       case 'pearl': this.sample('glass', 0.4); this.sample('chest', 0.54, 0.2); this.pluck(e, SCALE[9]!, 0.14, 0.15); break
       case 'rope': if (!this.sample('rope', 0.46)) this.foley('bench', 0.75); break
@@ -415,19 +527,30 @@ export class Sound {
       case 'foghorn':
         for (const note of [110, 165, 221]) this.tone(e, note, 0.075, 0.39, 0.55, 'triangle', 0.22)
         break
-      case 'place': this.foley('bench', 0.7); this.pluck(e, SCALE[3]!, 0.14, 0.06); break
+      case 'place':
+      case 'preview': {
+        const delay = name === 'preview' ? 0.06 : 0
+        this.foley('bench', 0.7, delay)
+        this.pluck(e, SCALE[3]!, 0.14, delay + 0.06)
+        break
+      }
       case 'reject': this.tone(e, 233, 0.13, 0.07); this.tone(e, 196, 0.13, 0.09, 0.11); break
-      case 'undo': this.hiss(e, 900, 0.12, 0.06, 'bandpass', 0, 2.2); break
+      case 'undo': this.hiss(e, 900, 0.25, 0.1, 'bandpass', 0, 2.2); break
+      case 'shuffle':
+        this.hiss(e, 2100, 0.2, 0.09, 'bandpass', 0, 0.45)
+        this.hiss(e, 1600, 0.2, 0.09, 'bandpass', 0.13, 0.45)
+        break
       case 'alarm': [0, 0.17].forEach((at, i) => { this.tone(e, 74 - i * 9, 0.5, 0.06, at); this.tone(e, 148 - i * 18, 0.16, 0.03, at) }); break
       case 'lost': [5, 3, 1, 0].forEach((n, i) => this.pluck(e, SCALE[n]! / 2, 0.24, i * 0.16)); break
       case 'bench': this.foley('bench', 0.8, 0.34); break
       case 'win': {
         const now = this.context!.currentTime
         if (this.playTheme(18, 6)) break
-        this.music.gain.cancelScheduledValues(now)
-        this.music.gain.setTargetAtTime(this.settings.music * 0.25, now, 0.1)
-        this.music.gain.setTargetAtTime(this.settings.music * 0.85, now + 1.6, 0.45)
-        if (!this.sample('victory', 0.62)) [0, 2, 3, 5, 7].forEach((n, i) => this.pluck(e, SCALE[n]!, 0.24, 0.3 + i * 0.11))
+        if (!this.settings.music) { this.sample('cheer', 0.35); break }
+        this.bed.gain.cancelScheduledValues(now)
+        this.bed.gain.setTargetAtTime(0.25, now, 0.1)
+        this.bed.gain.setTargetAtTime(1, now + 1.6, 0.45)
+        if (!this.sample('victory', 0.62, 0, this.music)) [0, 2, 3, 5, 7].forEach((n, i) => this.pluck(this.music, SCALE[n]!, 0.24, 0.3 + i * 0.11))
         break
       }
       case 'reveal': [0, 3, 5, 7, 9].forEach((n, i) => this.pluck(e, SCALE[n]!, 0.2, i * 0.09)); this.hiss(e, 500, 0.1, 0.4, 'lowpass', 0, 3); break
@@ -440,7 +563,7 @@ export class Sound {
     }
   }
 
-  private startShore(): void {
+  private startShore(coast: GainNode): void {
     const c = this.context!
     // Two slow washes at different speeds never line up the same way twice.
     for (const [frequency, period, level] of [[420, 9.5, 0.2], [760, 13.7, 0.09]] as const) {
@@ -457,7 +580,7 @@ export class Sound {
       const depth = c.createGain()
       depth.gain.value = level * 0.45
       wave.connect(depth).connect(swell.gain)
-      source.connect(filter).connect(swell).connect(this.ambience)
+      source.connect(filter).connect(swell).connect(coast)
       source.start()
       wave.start()
     }

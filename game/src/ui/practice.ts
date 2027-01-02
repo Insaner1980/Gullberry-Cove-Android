@@ -216,6 +216,7 @@ function practice(topic: Topic, demo: Activity, page: HTMLElement, close: () => 
       focusOn(done)
     })
   } })
+  if (demo.target.matches('.helper')) button.classList.add('practice-helper')
   if (demo.exampleKey) {
     button.classList.add('practice-key')
     button.append(picture(UI_URL.key))
@@ -225,7 +226,7 @@ function practice(topic: Topic, demo: Activity, page: HTMLElement, close: () => 
     done.textContent = 'Exit practice'
     note.classList.remove('cheering')
     title.textContent = 'Free practice'
-    words.textContent = demo.step
+    words.textContent = demo.target.matches('.helper') ? `${demo.step} You keep all your helpers.` : demo.step
     info.hidden = false
     replay.hidden = true
     button.disabled = false
@@ -239,6 +240,11 @@ function practice(topic: Topic, demo: Activity, page: HTMLElement, close: () => 
       const board = at(document.querySelector<HTMLElement>('.board')!)
       const left = box.x < centreOf(board).x ? box.right + 18 : box.left - 76
       button.style.cssText = `left:${left}px;top:${box.y}px`
+    } else if (button.classList.contains('practice-helper')) {
+      const box = at(demo.target)
+      const badge = at(demo.target.querySelector<HTMLElement>('.helper-count')!)
+      const top = Math.min(box.top, badge.top) - 4
+      button.style.cssText = `left:${box.left - 4}px;top:${top}px;width:${Math.max(box.right, badge.right) - box.left + 8}px;height:${box.bottom - top + 5}px`
     } else {
       cover(button, demo.target)
       const box = at(demo.target)
@@ -255,9 +261,16 @@ export function followBoard(layer: HTMLElement, update: () => void): () => void 
   const resize = new ResizeObserver(() => {
     requestAnimationFrame(() => { if (layer.isConnected) update() })
   })
-  resize.observe(document.querySelector('#game')!)
+  const game = document.querySelector('#game')!
+  game.classList.add('guide-overlay')
+  resize.observe(game)
   resize.observe(document.querySelector('.board')!)
-  const stop = (): void => resize.disconnect()
-  layer.closest('dialog')!.addEventListener('close', stop, { once: true })
+  const dialog = layer.closest('dialog')!
+  const stop = (): void => {
+    resize.disconnect()
+    game.classList.remove('guide-overlay')
+    dialog.removeEventListener('close', stop)
+  }
+  dialog.addEventListener('close', stop)
   return stop
 }

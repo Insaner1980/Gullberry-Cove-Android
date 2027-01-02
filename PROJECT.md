@@ -155,7 +155,7 @@ next price = base price + 100 × previous rescues
 | 15 | 25, 125, 225 | 0, 125, 225 | First rescue if an ad is ready |
 | 30 or higher | 100, 200, 300 | 0, 200, 300 | First rescue if an ad is ready |
 
-The first **priced** rescue is the Premium opportunity. Paying coins at that opportunity also uses it. `makeRoom(3)` prioritizes singletons, breaking ties in favour of more recent picks. A successful rescue returns three tiles, increments the counter, marks assistance, deducts any price and saves. A skipped ad grants nothing and spends nothing. Reload preserves the counter. Retrying creates a new attempt. There is no life or energy charge for retrying.
+The first **priced** rescue is the Premium opportunity. Paying coins at that opportunity also uses it. `makeRoom(3)` prioritizes singletons, breaking ties in favour of more recent picks. Before offering a rescue, the game tests that return and, if necessary, the other triples. At least one legal sequence must clear a set before the shelf fills again. Otherwise only the free retry is offered. With tips enabled, the hand points out one such sequence until the player deviates or uses a helper. A successful rescue returns three tiles, increments the counter, marks assistance, deducts any price and saves. A skipped ad grants nothing and spends nothing. Reload preserves the counter. Retrying creates a new attempt. There is no life or energy charge for retrying.
 
 ## Level generation and difficulty
 
@@ -173,9 +173,9 @@ The first **priced** rescue is the Premium opportunity. Paying coins at that opp
 ### How a deal is selected
 
 1. `planFor()` determines dimensions, layers, kinds and obstacles. `deal()` builds positions, chooses a possible top-down removal order and distributes triples along it with a variable spread.
-2. `target()` estimates the desired win rate of the simulated player. Its baseline is `0.18 + 0.82 × exp(−max(0, level − 3) / 20)`. Hard subtracts 0.08, storm subtracts 0.15 and the post-storm rest adds 0.08. Ease applies after level 3. The target is limited to 0.12–1.
+2. `target()` estimates the desired win rate of the simulated player. Its baseline is `0.18 + 0.82 × exp(−max(0, level − 3) / 20)`. Hard subtracts 0.08, storm subtracts 0.15 and the post-storm rest adds 0.08. The first gull board adds 0.10 to introduce the smaller shelf. Ease applies after level 3. The target is limited to 0.12–1.
 3. Levels 1–3 take a direct seeded deal. Later boards use [bot.ts](game/src/puzzle/bot.ts) to estimate difficulty. The bot plans sets using visible parts, cover paths, available shelf space and obstacle costs. It includes imperfect decisions. Its estimated rate is neither a human success prediction nor a proof that every move sequence wins.
-4. The search tries three piles over six spread adjustments and 21 additional piles, using 14 simulated games per quick estimate. It rechecks groups of nine with 40 games each and up to four finalists per group with 100 games each. A finalist needs a rate of at least 0.06. A qualifying rate within 0.05 of target can stop the search. If none qualify, the highest quick estimate is used.
+4. The search tries three piles over six spread adjustments and 21 additional piles, using 14 simulated games per quick estimate. It rechecks groups of nine with 40 games each and up to four finalists per group with 100 games each. The search prefers openings where at most 20% of trials lose within ten picks. Finalists need a win rate of at least 0.06. A qualifying rate within 0.05 of target can stop the search. If no qualifying opening is found, the search falls back to a finalist meeting the win threshold and then to the highest quick estimate.
 5. [maker.ts](game/src/puzzle/maker.ts) prioritizes requested work over previews. It uses one background worker and up to three for waiting players, subject to reported hardware concurrency. [maker-worker.ts](game/src/puzzle/maker-worker.ts) scores trials. If workers fail, queued trials can run on the main thread with a yield between trials. Scores are assembled in request order.
 6. Regular deals are keyed by level, deal number and ease. Cached deals for the current and next levels are checked against the plan, tile validity, set counts and an available move. Previews can be cancelled. Losing this cache only costs generation time.
 
@@ -223,7 +223,7 @@ The first story brings its resident home. Completed stories place restored objec
 
 ### Restoration and seasons
 
-[places.ts](game/src/save/places.ts) stores places as indices into `PLACES`. The first two destinations are fixed. From level 3 the win screen offers up to two remaining places, selected with a level-based seed. [Place previews](game/src/ui/places.ts) show the next look. On the island, tapping an unfinished landmark can select its place when `mayChoose()` allows it. That check requires level 3 or later and either no active regular game or zero landed sets. The choice changes the destination of the same puzzle.
+[places.ts](game/src/save/places.ts) stores places as indices into `PLACES`. The first two destinations are fixed. From level 3 the win screen offers up to two remaining places, selected with a level-based seed. [Place previews](game/src/ui/places.ts) show the next look. On the island, tapping an unfinished landmark can select its place when `mayChoose()` allows it. That check requires level 3 or later and either no active regular game or zero landed sets and an empty shelf. The choice changes the destination of the same puzzle.
 
 One win adds the selected place to `done`. The tenth clears that list and advances the chapter. [seasons.ts](game/src/content/seasons.ts) derives a zero-based chapter with `floor((level - 1) / 10)`. A chapter blends the previous look into the new one.
 
@@ -304,9 +304,10 @@ MainActivity
 
 [main.ts](game/src/main.ts) is the composition point. `boot()` starts fetching the life and windmill artwork, loads and recovers the save, applies settings, restores missing wish state and creates sound, generation, scene, play, home, touch and win controllers. The game uses DOM controls and two canvases. No native screen router, Compose screen hierarchy or remote game page is involved.
 
+- [rehearsal.ts](game/src/ui/rehearsal.ts) draws the effects of the board and of a win once, almost invisibly. On a phone the graphics driver builds a program for each new kind of shape, blend or gradient, and the screen stands still meanwhile. The driver keeps the programs, so each part runs once per installation and again after a browser or system update. `PARTS` lists the parts with the first level that can show each. Parts that the player's level can show run behind the loading sign. Parts of the next four levels run one at a time when nobody has touched the screen for 1.5 seconds, never while a win, a light or sparks are on the island or the game is paused, because `scene.rehearse()` clears them. `goOn()` waits for anything that is still missing for the level it opens. A part counts as done five seconds after it was drawn, because the driver writes its programs to storage with a delay. Pictures that are late end the part, and the next start tries again. A new kind of canvas or CSS effect in play belongs in `PARTS` under a new name. If a part changes, rename it or give `REHEARSED_KEY` a new version.
 - `goOn()` chooses the regular or daily slot. It prefers a saved pile, otherwise waits for a deal. It prepares the island and tile faces before starting input. A wait longer than 400 ms can show “Packing the next box of finds”.
 - `stockUp()` loads remaining artwork in the background. Failed pictures are retried after the others. `performance.mark('pictures-ready')` marks completion of that work. It does not measure purchase, ad or audio readiness.
-- `play.start()` rebuilds the board, records its starting state and handles a restored full shelf. The logical move runs before its visual effects. `after()` either dispatches the win or saves the move and checks for a full shelf.
+- `play.start()` rebuilds the board, records its starting state and handles a restored full shelf. Input starts when the pile is on the screen. With full motion that is the end of the deal animation. With reduced motion `onScreen()` in [dom.ts](game/src/ui/dom.ts) waits for the browser to report the first free tile as painted. A new player starts on the board, so with reduced motion `boot()` keeps the loading sign until that board can be played. The logical move runs before its visual effects. `after()` either dispatches the win or saves the move and checks for a full shelf.
 - [win.ts](game/src/ui/win.ts) updates records, level, place, losses, ease, game slot, presents and wishes, then awaits the save before the reveal. [rewards.ts](game/src/ui/rewards.ts) presents coins, crates and mending. Native `Rewards.kt` has a separate advertising role.
 - `goHome()` stops play, clears the ending area, rebuilds the island, informs the platform of the current level and checks the daily present. Turn and round counters prevent old asynchronous work from changing a later screen.
 - A top-level boot failure shows a retry button that reloads the document. Errors in image loading can instead leave a waiting message while retries continue.
@@ -327,7 +328,7 @@ The activity handles orientation, screen dimensions, keyboard visibility, UI mod
 
 | Location or key | Contents and lifetime |
 | --- | --- |
-| `finnvek.gullberryCove.save.v2` | Primary JSON progress. The suffix is part of the key. The internal schema is version 9. |
+| `finnvek.gullberryCove.save.v2` | Primary JSON progress. The suffix is part of the key. The internal schema is version 10. |
 | `finnvek.gullberryCove.save.v2.backup` | Recovery copy on the same origin and device |
 | `finnvek.gullberryCove.save.v2.pending` | Closing-page snapshot when a write may still be queued |
 | `finnvek.patchworkIsland.save.v2` and its `.backup` | Legacy pre-rename save sources |
@@ -336,6 +337,7 @@ The activity handles orientation, screen dimensions, keyboard visibility, UI mod
 | `noBackupFilesDir/purchase` | Native one-byte ownership flag when Premium is cached |
 | `ad-breaks` or `demo-breaks` | Native preferences for last interstitial level and most recent ad start time |
 | `cacheDir/postcard/` | Temporary JPEGs created for sharing |
+| `finnvek.gullberryCove.rehearsed.v2` | User agent and the names of the effects rehearsed for it. Losing it only repeats the rehearsal. |
 
 ### Save fields
 
@@ -376,7 +378,7 @@ A local backup can recover some damaged saves. It cannot restore progress after 
 | `scene.ts` | Coordinates loading, restoration masks, camera, residents, hits, weather, transitions, frame updates and postcards |
 | `camera.ts` | Converts between painting and viewport coordinates and fits the view around open UI areas |
 | `painter.ts`, `living.ts`, `gl.ts` | Choose the background painter, initialize WebGL 2, manage graphics resources and draw animated scenery |
-| `still.ts` | Canvas 2D background when WebGL 2 cannot be used or initialization fails |
+| `still.ts` | Canvas 2D background when WebGL 2 cannot be used or initialization fails. It continues the sea past every edge of the painting. |
 | `dye.ts` | Produces seasonal paintings and cropped regions, manages replacement of loaded resources |
 | `village.ts`, `effects.ts` | Character poses, village activity, lights, smoke and building responses |
 | `sky.ts`, `celebration.ts` | Sky effects, seasonal details and celebration drawing |
@@ -431,7 +433,7 @@ The player-facing guide is **Skipper**. Internal names such as `pip.ts`, `.ask-p
 | Effects, Shore, Music | 80%, 50%, 45% | Independent sliders in five-point increments |
 | Animation | Automatic | Follows reduced-motion preference. Less motion and Full motion provide overrides. |
 | High contrast | Off | Changes shell, text and line colours |
-| Larger text | Off | Sets the root font size to 118.75%, separately from Android WebView text zoom |
+| Larger text | Off | Sets the root font size to 118.75%, separately from Android WebView text zoom. `--text-fit` holds back only the system zoom, so labels grow with this setting on Android too. |
 | Skipper’s automatic tips | On | Controls unsolicited coaching |
 | Vibration | On when supported | Displayed when the vibration API exists and the pointer is coarse |
 
@@ -468,14 +470,14 @@ Android ignores malformed JSON, unrecognized shapes and messages longer than 4,1
 | `break` | Positive integer `id` | Attempt a ready interstitial when continuing |
 | `buy`, `restore` | None | Start priced checkout or refresh Play ownership when permitted |
 | `privacy` | None | Request the UMP privacy options form in the permitted context |
-| `photo`, `share` | Base64 string `jpeg` | Save or share the validated postcard |
+| `photo`, `share` | Request UUID `id` and Base64 string `jpeg` | Save or share the validated postcard |
 
 | Android to game | Fields | Interpretation |
 | --- | --- | --- |
 | Service snapshot | `status`, optional `price`, `canRestore`, `ready`, `breakReady`, `privacy` | Replace the observed service state. Both ad readiness flags require `free` in the adapter. |
 | Pause | Boolean `paused` | Combine with page visibility and dialog state |
 | Ad event | `id` and `reward` | `started`, `granted`, `declined` or `dismissed` for the active request |
-| Photo result | `photo` | `saved`, `cancelled`, `chooser` or `failed` |
+| Photo result | `id`, `photo` | `saved`, `cancelled`, `chooser` or `failed` |
 
 Observers receive the current state immediately and can unsubscribe. With no bridge, the initial state is unavailable. The local game and saves still work. Native purchase, advertising and photo actions need the bridge. No purchase token, Play signature or signing credential is sent to JavaScript.
 
@@ -489,7 +491,7 @@ Android uses edge-to-edge display with transparent bars and transient bars by sw
 
 The map offers **My island** and unique completed seasonal looks. A chosen season is rendered afresh using the current island residents and decorations.
 
-1. [photo.ts](game/src/ui/photo.ts) provides thumbnails, previous and next controls, swipe, zoom, fit or fill, hidden controls and a before/now comparison. These affect the preview only.
+1. [photo.ts](game/src/ui/photo.ts) provides thumbnails, previous and next controls, swipe, zoom, fit or fill, hidden controls and a before/now comparison. These affect the preview only. Save and share wait up to 120 seconds for a matching request ID. Late replies cannot complete a new export.
 2. `Scene.postcard()` draws the full island to a 1672 × 941 canvas. The game encodes a JPEG at quality 0.94 and sends only the Base64 payload. It prevents concurrent exports.
 3. The host accepts a payload of 4–4,194,304 characters, decodes it and checks the JPEG MIME type and exact dimensions before handing it to Android.
 4. **Save** opens `CreateDocument("image/jpeg")` with the suggested name `Gullberry-Cove.jpg`. A null result means cancellation. The app writes to the returned content URI on a background thread and reports success or failure.
@@ -624,11 +626,17 @@ Set-Location 'C:\Dev\Gullberry Cove Android'
 Push-Location .\game
 try {
     npm ci
+    if ($LASTEXITCODE) { throw 'npm ci failed' }
     npm run typecheck
+    if ($LASTEXITCODE) { throw 'npm run typecheck failed' }
     npm run lint
+    if ($LASTEXITCODE) { throw 'npm run lint failed' }
     npm test
+    if ($LASTEXITCODE) { throw 'npm test failed' }
     npm run validate:content
+    if ($LASTEXITCODE) { throw 'npm run validate:content failed' }
     npm run test:e2e
+    if ($LASTEXITCODE) { throw 'npm run test:e2e failed' }
 } finally {
     Pop-Location
 }
@@ -638,7 +646,9 @@ To exercise only the browser bridge suite after installing dependencies, run `np
 
 ```powershell
 .\gradlew.bat --no-daemon :app:testDebugUnitTest :app:lintDebug :app:lintRelease
+if ($LASTEXITCODE) { throw 'Gradle verification failed' }
 .\gradlew.bat --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+if ($LASTEXITCODE) { throw 'Gradle verification failed' }
 ```
 
 The second command builds the app and instrumentation APKs. Running the test on a designated test device is a separate operation. Use `.\gradlew.bat --no-daemon :app:connectedDebugAndroidTest` only with the intended test environment connected. Debug and release share the application ID. Preserve an existing installation and its data when choosing a device and signing identity.
@@ -675,11 +685,11 @@ The external directory `%USERPROFILE%\.android\GullberryCove` holds `upload.p12`
 | [island.test.ts](game/tests/unit/island.test.ts) | Frame pacing, visible regions and camera framing |
 | [foley.test.ts](game/tests/unit/foley.test.ts) | Distinct find sounds, duration, signal ranges and material characteristics |
 | [platform.test.ts](game/tests/unit/platform.test.ts) | Bridge state, message matching, duplicate callbacks, concurrent requests and timeouts |
-| [android.spec.ts](game/tests/e2e/android.spec.ts) | Simulated native service states, rescue eligibility, pending payment, purchase restoration, gift, shop, Back and break timing |
+| [android.spec.ts](game/tests/e2e/android.spec.ts) | Simulated native service states, rescue eligibility, a rescue card that fits between Android's safe edges, pending payment, purchase restoration, gift, shop, Back and break timing |
 | [play.spec.ts](game/tests/e2e/play.spec.ts) | Real page clicks, regular progression, saved boards, helpers, wishes, shop, obstacles, travel and rewards |
 | [comfort.spec.ts](game/tests/e2e/comfort.spec.ts) | Keyboard use, loading and retry behaviour, offline assets, rotation and audio |
 | [guide.spec.ts](game/tests/e2e/guide.spec.ts) | Contextual hints, in-place examples, rotation and combo pause |
-| [layout.spec.ts](game/tests/e2e/layout.spec.ts) | Responsive layouts, narrow screens, large text and rotated end states |
+| [layout.spec.ts](game/tests/e2e/layout.spec.ts) | Responsive layouts, narrow screens, large text and rotated end states, and a 320 by 713 phone in both orientations with Android's safe edges, Larger text and 200% text, where the choices on a card must show without scrolling |
 | [living.spec.ts](game/tests/e2e/living.spec.ts) | Animated and still backgrounds, context loss and recovery, seasons, postcards and celebration skipping |
 | [logbook.spec.ts](game/tests/e2e/logbook.spec.ts) | Independent daily progress, clock changes, daily retry and claimable awards |
 | [mobile.spec.ts](game/tests/e2e/mobile.spec.ts) | Chart, postcard gestures, practice, album and decoration previews |

@@ -1,6 +1,38 @@
 import { CHAPTERS } from '../../src/ui/lessons.ts'
 import { at, enter, expect, freeTiles, loaded, open, openLevel, playLevel, fiveSets, press, stocked, saved, tapIsland, test } from './driver.ts'
 
+test('the adventures example leaves its controls visible on short landscape screens', async ({ page }) => {
+  await page.setViewportSize({ width: 856, height: 384 })
+  await open(page, './', at(36))
+  await press(page, 'Island Guide')
+  await press(page, 'All pages')
+  await press(page, 'Voyages')
+  await expect(page.locator('.example-adventures')).toBeVisible()
+  await expect(page.locator('.example-adventures')).toContainText('The pearl ends the search.')
+  await expect(page.locator('.try-sample')).toHaveCount(0)
+  await page.evaluate(() => document.fonts.ready)
+  for (const [width, height] of [[856, 384], [713, 320]] as const) {
+    await page.setViewportSize({ width, height })
+    await expect(page.locator('.guide-buttons')).toBeInViewport({ ratio: 1 })
+    await expect(page.locator('.lesson-links')).toBeInViewport({ ratio: 1 })
+    await expect(page.locator('.guide-nav')).toBeInViewport({ ratio: 1 })
+  }
+  const before = await saved(page)
+  await press(page, 'Try it')
+  await expect(page.locator('.example-adventures')).toContainText('Tap the pearl')
+  await expect(page.locator('.guide-buttons .primary')).toHaveText('Restart')
+  await press(page, 'Restart')
+  const pearl = page.locator('.example-adventures .sample-row').first().locator(':scope > .sample').last()
+  await pearl.getByRole('button', { name: 'Tap the pearl' }).click()
+  await expect(page.locator('.example-adventures')).toHaveClass(/solved/)
+  await expect(page.locator('.example-adventures')).not.toContainText('Tap the pearl')
+  await expect(page.locator('.guide-buttons .primary')).toHaveText('Try again')
+  await press(page, 'Show demo')
+  await expect(page.locator('.guide-buttons .primary')).toHaveText('Try it')
+  await expect(page.locator('.example-adventures')).toContainText('The pearl ends the search.')
+  expect(await saved(page)).toEqual(before)
+})
+
 test('Skipper explains a live obstacle and a helper without playing or spending', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await openLevel(page, at(36))
@@ -11,9 +43,15 @@ test('Skipper explains a live obstacle and a helper without playing or spending'
   await expect(page.locator('.guide-page h3')).toHaveText('Ice')
   await press(page, 'All pages')
   await press(page, 'What is this?')
+  const frame = page.locator('.sheet-frame')
+  await expect(frame).toHaveCSS('background-image', 'none')
+  await expect(frame).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
   await page.locator('.pip-target[aria-label="Magnet"]').click()
   await expect(page.locator('.example-magnet .sample-row')).toHaveCount(2)
   await page.getByRole('dialog').getByRole('button', { name: 'Try for free' }).click()
+  await expect(frame).toHaveCSS('background-image', 'none')
+  await expect(frame).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await expect(page.locator('.practice-note')).toContainText('You keep all your helpers.')
   await press(page, 'Practise Magnet')
   await expect(page.locator('.practice-note h3')).toHaveText('Well done!')
   await press(page, 'Replay')
@@ -56,6 +94,25 @@ test('the level 39 trip tip opens the hunt directly and follows the next item', 
   expect(await saved(page)).toMatchObject({ level: 39, coins: 777, voyages: [] })
 })
 
+for (const [width, height] of [[320, 568], [568, 320]] as const) {
+  test(`the shell stays clear of the tip and Play at ${width}x${height}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.setViewportSize({ width, height })
+    await open(page, './', at(2, { seen: ['island', 'pip:logbook', 'pip:saving'] }))
+    const ring = page.locator('.island-ring')
+    await expect(ring).toBeInViewport({ ratio: 1 })
+    await expect.poll(() => ring.evaluate(e => {
+      const box = e.getBoundingClientRect()
+      return box.top > document.querySelector('.home-pip')!.getBoundingClientRect().bottom &&
+        box.bottom < document.querySelector('.home-actions')!.getBoundingClientRect().top
+    })).toBe(true)
+    const box = (await ring.boundingBox())!
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await expect(ring).toHaveCount(0)
+    expect(await saved(page)).toMatchObject({ level: 2, coins: 205, beachLevel: 2 })
+  })
+}
+
 test('the island mark follows the radio into view and clears when the player taps it', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.setViewportSize({ width: 360, height: 640 })
@@ -67,6 +124,8 @@ test('the island mark follows the radio into view and clears when the player tap
   await page.mouse.move(46, 345, { steps: 10 })
   await page.mouse.up()
   await expect(ring).not.toHaveClass(/at-edge/)
+  // The marker follows the last pan on the next painted frame.
+  await (await ring.elementHandle()).waitForElementState('stable')
   const box = (await ring.boundingBox())!
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
   await expect(page.locator('.bubble b')).toHaveText('Rosa’s radio')
@@ -189,7 +248,7 @@ test('old saves keep their island, tips can be silenced and the entire guide rep
   await page.emulateMedia({ reducedMotion: 'reduce' })
   const p = at(12, { version: 8, pearls: 2, treats: ['rose'], voyages: ['rose'] })
   await open(page, './', p)
-  await expect(page.locator('.pip-note')).toContainText('Tap Daily')
+  await expect(page.locator('.pip-note')).toContainText('Tap Logbook')
   await expect(page.getByText('Welcome back')).toHaveCount(0)
   await press(page, 'Settings')
   await page.getByRole('switch', { name: /automatic tips/ }).uncheck()
@@ -211,16 +270,23 @@ test('old saves keep their island, tips can be silenced and the entire guide rep
   const tour = CHAPTERS.flatMap((c) => c.topics)
   for (const [i, topic] of tour.entries()) {
     if (i) await press(page, /Next tip/)
-    await press(page, /^Replay$/)
+    await press(page, 'Show demo')
     await expect(page.locator('.example-' + topic)).toBeVisible()
     expect(await page.locator('.guide-page').evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThan(2)
+    if (topic === 'lock' || topic === 'daily') {
+      await press(page, 'Try it')
+      const target = topic === 'lock' ? '.sample-key' : '.sample:has(> .incoming)'
+      await page.locator(target + ' > .try-sample').click()
+      await expect(page.locator('.example-' + topic)).toHaveClass(/solved/)
+    }
   }
-  await press(page, 'Got it!')
+  await press(page, 'Close guide')
   expect(await saved(page)).toMatchObject({ level: 12, pearls: 2, coins: p.coins, treats: p.treats, voyages: p.voyages,
     game: before.game, records: before.records, helpers: before.helpers, settings: { tips: true } })
 })
 
 test('reading an example freezes the visible and actual combo timer', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.clock.install()
   const p = at(6, { game: fiveSets(6) })
   await openLevel(page, p)
@@ -229,12 +295,13 @@ test('reading an example freezes the visible and actual combo timer', async ({ p
   }, n)
   await take(6)
   await expect(page.locator('.combo b')).toHaveText('x2')
+  await expect(page.locator('.combo i')).toHaveCSS('animation-duration', '7s')
   await press(page, 'Ask Skipper')
   await expect(page.locator('.example-combo')).toBeVisible()
-  await press(page, 'Replay')
+  await press(page, 'Show demo')
   await page.clock.fastForward(10_000)
   await expect(page.locator('.combo i')).toHaveCSS('animation-play-state', 'paused')
-  await press(page, 'Got it!')
+  await press(page, 'Close guide')
   await expect(page.locator('.combo')).toBeVisible()
   await take(3)
   await expect(page.locator('.combo b')).toHaveText('x3')

@@ -53,8 +53,8 @@ try {
     $key = 'Insaner1980_Gullberry-Cove-Android'
     $auth = @{ Authentication = 'Bearer'; Token = ConvertTo-SecureString $env:SONAR_TOKEN -AsPlainText -Force }
     $api = 'https://sonarcloud.io/api'
-    $projects = Invoke-RestMethod "$api/projects/search?organization=insaner1980&projects=$key" @auth
-    if ($key -notin $projects.components.key) {
+    $project = Invoke-RestMethod "$api/components/show?component=$key" @auth
+    if ($project.component.key -ne $key -or $project.component.qualifier -ne 'TRK') {
         throw "No accessible SonarCloud project for $key. Create or connect the Android project first."
     }
     $installationRoot = if ([string]::IsNullOrWhiteSpace($env:ANDROID_CHECK_HOME)) { Join-Path $projectRoot '../Android-check' } else { $env:ANDROID_CHECK_HOME }
@@ -73,7 +73,7 @@ try {
         throw "Sonar analysis timed out after $GradleTimeoutSeconds seconds."
     }
     if ($result.ExitCode -ne 0) {
-        if (($result.StandardOutput + "`n" + $result.StandardError) -match '(?m)^QUALITY GATE STATUS: FAILED\b') {
+        if (($result.StandardOutput + "`n" + $result.StandardError) -match '(?m)^\s*(?:>\s*)?QUALITY GATE STATUS: FAILED\b') {
             $summary = 'sonar: FINDINGS - analysis completed, but the SonarCloud quality gate failed.'
             Add-Content -LiteralPath $reportPath -Encoding utf8 -Value $summary
             Write-Output $summary

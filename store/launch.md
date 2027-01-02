@@ -18,7 +18,7 @@ Play a daily puzzle without helpers, or take your time with the regular levels. 
 
 **Add only when enabled and tested**
 
-The first ten levels are ad-free. From level 11 you can watch an ad to put three tiles back once per regular attempt, spend coins or retry for free. From level 15 an ad may appear when you move to the next regular level after a win. These breaks are at least five wins apart and never within five minutes of another ad. There are no banners, island ads or daily challenge ads.
+The first ten levels are ad-free. From level 11 you can watch an ad to put three tiles back once per regular attempt, spend coins or retry for free. From level 15 an ad may appear when you move to the next regular level after a win. These breaks are at least five wins apart and can start only five minutes or more after the previous ad. There are no banners, island ads or daily challenge ads.
 
 **One-time product**
 

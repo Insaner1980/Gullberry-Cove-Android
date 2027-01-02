@@ -3,12 +3,14 @@ import type { Sound } from '../audio/audio.ts'
 import { findUrl } from '../art/assets.ts'
 import { shareOf, type Point } from '../content/island.ts'
 import { OBJECTS } from '../content/objects.ts'
-import { animalsAt, chapterOf, ISLES, LOOK_TEXT, looksOf, PRESENT_EVERY } from '../content/seasons.ts'
+import { COVE, PINEWOOD, route } from '../content/archipelago.ts'
+import { OTTO_NOTE } from '../content/pinewood.ts'
+import { animalsAt, ISLES, LOOK_TEXT, PRESENT_EVERY } from '../content/seasons.ts'
 import type { Scene } from '../island/scene.ts'
-import { CHAPTER, newFind, PLACES } from '../puzzle/levels.ts'
+import { CHAPTER, FINDS, findsAt, newFind } from '../puzzle/levels.ts'
 import { coinsIn, levelPresent, unpack, type Goody } from '../save/presents.ts'
 import { finishPlace, placeChoices, spotOf } from '../save/places.ts'
-import { adjust, type Progress } from '../save/progress.ts'
+import { adjust, AS_NEW, type Progress } from '../save/progress.ts'
 import { awards, recordWin } from '../save/records.ts'
 import { settleWish, type Thanks } from '../save/wishes.ts'
 import { buzz } from './buzz.ts'
@@ -53,14 +55,16 @@ export function createWin({ progress, save, scene, sound, calm, ending, purse, b
     scene.burst(p.x, p.y, 44, 1.1)
   }
   async function thank({ who, words, coins, movesIn }: Thanks, coming: number, surprises: readonly string[], here: () => boolean): Promise<void> {
-    await visit(who.at, here, () => populate(surprises))
+    const letter = scene.island === PINEWOOD
+    if (!letter) await visit(who.at, here, () => populate(surprises))
     if (!here()) return
     sound.cue('reveal')
     await pause(350)
     if (!here()) return
     const earned = h('p', { class: 'earned' }, coin(), tally(coins, stage))
     await new Promise<void>((done) => {
-      showCard(ending, `${who.name} says thank you`, calm(), speaker(who, movesIn ? `${who.name} is back!` : 'Thank you!'), quote(words), earned, wideButton('You’re welcome', 'primary', done))
+      showCard(ending, `${who.name} says thank you`, calm(), speaker(who, letter ? 'A letter from home' : movesIn ? `${who.name} is back!` : 'Thank you!'), quote(words), earned, wideButton('You’re welcome', 'primary', done))
+      if (!letter) frame()
     })
     void flyCoins(middleOf(earned), purse, 5, stage, () => { if (here()) drawPurse(coming) })
     ending.replaceChildren()
@@ -68,8 +72,9 @@ export function createWin({ progress, save, scene, sound, calm, ending, purse, b
 
   function finishLevel({ level, earned, helped }: Result) {
     const index = progress.place
-    const place = PLACES[index]!
-    const season = LOOK_TEXT[looksOf(chapterOf(level)).fresh]
+    const completed = route(progress)
+    const place = completed.island.places[index]!
+    const season = LOOK_TEXT[completed.fresh]
     const whole = level % CHAPTER === 0
     const present = level % PRESENT_EVERY === 0
     const animalsBefore = animalsAt(level).length
@@ -85,38 +90,46 @@ export function createWin({ progress, save, scene, sound, calm, ending, purse, b
     const goodies: Goody[] = present ? levelPresent(level, progress.treats) : []
     unpack(progress, goodies)
     const thanks = settleWish(progress)
-    return { level, earned, index, place, season, whole, present, animalsBefore, newBest, bestStreak, goodies, thanks }
+    return { completed, level, earned, index, place, season, whole, present, animalsBefore, newBest, bestStreak, goodies, thanks }
   }
   type Win = ReturnType<typeof finishLevel>
 
   /** What the present brings to the island, and where. */
-  function arrivalsFor({ goodies, animalsBefore }: Win) {
+  function arrivalsFor({ completed, goodies, animalsBefore }: Win) {
     const animal = animalsAt(progress.level)[animalsBefore]
     if (animal) goodies.push({ kind: 'animal', animal })
     const arrivals = goodies.flatMap((g) => {
       if (g.kind === 'animal') return [{ sprite: g.animal.id, at: g.animal.at }]
-      if (g.kind === 'treat') return [{ sprite: g.treat.id, at: spotOf(g.treat, progress.spots) }]
+      if (completed.island === COVE && g.kind === 'treat') return [{ sprite: g.treat.id, at: spotOf(g.treat, progress.spots) }]
       return []
     })
     return { animal, arrivals }
   }
 
-  function reveal({ place, index, whole, level, thanks }: Win, playing: () => boolean): void {
+  function reveal({ place, index, whole, completed, thanks }: Win, playing: () => boolean): void {
     sound.cue('reveal')
     buzz('win')
-    scene.finish(place, index, whole)
-    if (whole || thanks?.who.id === 'hilda') sound.score(looksOf(chapterOf(level)).fresh, whole ? 'party' : 'island', progress.told['hilda'] === 3)
+    scene.finish(place, index, whole, thanks?.who.id)
+    if (whole || thanks?.who.id === 'hilda') sound.score(completed.fresh, whole ? 'party' : 'island', progress.told['hilda'] === 3, completed.island === PINEWOOD)
+    if (completed.island === PINEWOOD) {
+      sound.answer(PINEWOOD.landmarks[index]!.sound)
+      return
+    }
     if (index === 1) setTimeout(() => { if (playing()) sound.cue('splash') }, calm() ? 0 : 1100)
     if (index === 3) sound.answer('teacup')
     if (index === 9) sound.cue('foghorn')
   }
   function nextPlaces({ whole }: Win): HTMLElement[] {
-    const comes = LOOK_TEXT[looksOf(chapterOf(progress.level)).fresh].name
+    const next = route(progress)
+    const comes = LOOK_TEXT[next.fresh].name
     const choices = placeChoices(progress)
     const goTo = (index: number): void => { progress.place = index; void save(); void goOn() }
     if (choices.length === 1) return [wideButton(`Next: level ${progress.level}`, 'primary', () => goTo(choices[0]!))]
-    const text = whole ? `${comes} begins. Where first?` : `Level ${progress.level}: where next?`
-    return [h('p', { class: 'where-next', text }), placeButtons(choices, progress.level, goTo)]
+    const question = progress.level === progress.pinewoodStart
+      ? h('div', { class: 'where-next departure' }, h('h2', { text: 'Pinewood Island' }),
+        h('p', { text: `Otto writes, “${OTTO_NOTE}”` }), h('b', { text: `Level ${progress.level}. Choose what to restore first.` }), h('p', { text: 'Both choices lead to the same puzzle.' }))
+      : h('p', { class: 'where-next', text: whole ? `${comes} begins. Where first?` : `Level ${progress.level}: where next?` })
+    return [question, placeButtons(choices, next, goTo)]
   }
   function fireworks(whole: boolean, playing: () => boolean): void {
     sound.cue('win')
@@ -138,8 +151,13 @@ export function createWin({ progress, save, scene, sound, calm, ending, purse, b
 
   function levelNews({ level, present }: Win, { fresh, steps, nextIsle, visitor }: Milestones): HTMLElement | null {
     if (present) return null
-    if (fresh) return h('div', { class: 'arrival' }, picture(findUrl(fresh)), h('p', {}, h('b', { text: 'New find' }), h('span', { text: OBJECTS[fresh]!.name })))
+    if (fresh) return h('div', { class: 'arrival' }, picture(findUrl(fresh)), h('p', {}, h('b', { text: 'Item unlocked' }), h('span', { text: OBJECTS[fresh]!.name })))
     if (nextIsle && nextIsle.wins - level <= 4) return h('p', { text: `${plural(nextIsle.wins - level, 'more win')} to sail to ${nextIsle.name}` })
+    if (findsAt(level) === FINDS.length) {
+      const closest = FINDS.filter((id) => progress.finds[id] && progress.finds[id]! < AS_NEW)
+        .sort((a, b) => progress.finds[b]! - progress.finds[a]!)[0]
+      if (closest) return h('p', { text: `${plural(AS_NEW - progress.finds[closest]!, 'more set')} to mend the ${OBJECTS[closest]!.name.toLowerCase()}` })
+    }
     const prize = visitor ? 'a visit from the ' + visitor.name.toLowerCase() : 'a present'
     return h('p', { text: `${plural(PRESENT_EVERY - steps, 'more win')} for ${prize}` })
   }
@@ -151,8 +169,8 @@ export function createWin({ progress, save, scene, sound, calm, ending, purse, b
     else if (openedIsle) cheer('adventures', `You can sail to ${openedIsle.name}!`, 'chart')
     else if (award) {
       if (progress.settings.tips) progress.seen.push('pip:award:' + award.id)
-      cheer('records', `${award.name}! Collect your prize in Daily.`, 'trophy')
-    } else if (present) cheer('gifts', 'Open your five-win present!', 'gift')
+      cheer('records', `${award.name}! Your prize is waiting in the island logbook.`, 'trophy')
+    } else if (present) cheer('gifts', 'Five wins! You earned a present!', 'gift')
     else if (visitor && steps === PRESENT_EVERY - 1) cheer('animals', `One win until the ${visitor.name.toLowerCase()} arrives!`, visitor.id)
     else if (streak > bestStreak && (streak === 3 || streak % 10 === 7)) cheer('records', `Best streak yet! ${streak} wins in a row.`, 'trophy')
     else if (nextIsle && nextIsle.wins - level === 2) cheer('adventures', 'Two more wins to unlock a voyage!', 'chart')
@@ -182,25 +200,41 @@ export function createWin({ progress, save, scene, sound, calm, ending, purse, b
     cheerForWin(win, goals)
     const decoration = goodies.find((g) => g.kind === 'treat')
     const opened = (): void => {
-      if (decoration) cheer('decorating', 'Move your new decoration in Shop.', decoration.treat.id)
+      if (decoration) {
+        if (win.completed.island === PINEWOOD) details.append(h('p', { text: 'Your decoration is in Gullberry Cove.' }))
+        cheer('decorating', 'Move your new decoration in the Cove shop.', decoration.treat.id)
+      }
       else if (animal) cheer('animals', `Meet the ${animal.name.toLowerCase()} on your island!`, animal.id)
       row.remove()
-      const next = wideButton('Continue', 'primary', () => {
+      if (!whole) {
+        details.classList.add('with-choices')
         const wish = wishRow(progress)
-        details.replaceChildren(...(wish ? [wish] : []))
-        next.replaceWith(...go)
+        if (wish) details.append(wish)
+        details.after(...go)
         focusOn(go.at(-1)!.querySelector<HTMLElement>('.place-choice') ?? go[0]!)
-      })
-      details.after(next)
-      focusOn(next)
+      } else {
+        const next = wideButton('Continue', 'primary', () => {
+          if (progress.level === progress.pinewoodStart) sound.cue('arrival')
+          const wish = progress.level === progress.pinewoodStart ? null : wishRow(progress)
+          details.replaceChildren(...(wish ? [wish] : []))
+          next.replaceWith(...go)
+          focusOn(go.at(-1)!.querySelector<HTMLElement>('.place-choice') ?? go[0]!)
+        })
+        details.after(next)
+        focusOn(next)
+      }
       populate()
       frame()
       if (arrivals[0]) void visit(arrivals.at(-1)!.at, here, () => { if (animal) sound.cue('chirp') })
     }
     const box = present ? crate(goodies, purse, stage, opened, drawPurse) : null
-    const details = h('div', { class: 'win-details' },
-      h('div', { class: 'win-head' }, h('h2', { text: whole ? season.all : `${place.name}: ${season.place}!` }), h('p', { class: 'earned' }, newBest ? h('small', { class: 'best-label', text: 'New best!' }) : null, coin(), tally(earned, stage))),
-      row, box, news, box || go.length > 1 ? null : wishRow(progress))
+    const heading = whole && progress.level === progress.pinewoodStart
+      ? h('h2', {}, 'Gullberry Cove restored!', h('small', { text: season.all }))
+      : h('h2', { text: whole ? season.all : `${place.name}: ${season.place}!` })
+    const details = h('div', { class: 'win-details', 'data-view': win.completed.island === COVE && !whole && win.index === 2 && season === LOOK_TEXT.summer ? 'greenhouse' : undefined },
+      h('div', { class: 'win-head' }, heading, h('p', { class: 'earned' }, newBest ? h('small', { class: 'best-label', text: 'New best!' }) : null, coin(), tally(earned, stage, ''), h('span', { text: earned === 1 ? 'coin this level' : 'coins this level' }))),
+      row, goals.fresh && !present ? h('p', { text: `${plural(PRESENT_EVERY - steps, 'more win')} for a present` }) : null,
+      box, news, box || go.length > 1 ? null : wishRow(progress))
     const choose = wideButton('Continue', 'primary', () => {
       details.replaceChildren()
       const wish = wishRow(progress)
@@ -208,7 +242,9 @@ export function createWin({ progress, save, scene, sound, calm, ending, purse, b
       choose.replaceWith(...go)
       focusOn(go.at(-1)!.querySelector<HTMLElement>('.place-choice'))
     })
-    showCard(ending, 'Level finished', calm(), details, ...(box ? [] : go.length > 1 ? [choose] : go))
+    showCard(ending, 'Level finished', calm() || scene.slowBoard, details, ...(box ? [] : go.length > 1 ? [choose] : go))
+    frame()
+    if (!whole) scene.look(place, 0)
   }
 
   return async function celebrate(result) {
@@ -220,6 +256,10 @@ export function createWin({ progress, save, scene, sound, calm, ending, purse, b
     if (!here()) return
     const { whole, place, thanks, goodies } = win
     const gifts = arrivalsFor(win)
+    for (const gift of goodies) {
+      if (gift.kind === 'treat') scene.prepareReward(gift.treat.id)
+      if (gift.kind === 'animal') scene.prepareReward(gift.animal.id)
+    }
     let fast = false
     const playing = (): boolean => here() && !fast
     reveal(win, playing)

@@ -1,4 +1,6 @@
 import type { BrowserContext, Page } from '@playwright/test'
+import { frameOf } from '../../src/art/assets.ts'
+import { poseFrame } from '../../src/island/village.ts'
 import { almostWon, at, blankPictures, expect, loaded, open, openLevel, playLevel, press, saved, stocked, tapTile, test } from './driver.ts'
 
 /** The living painting needs a graphics processor, which hidden browsers do not always use on their own. */
@@ -16,6 +18,8 @@ async function painting(page: Page, x: number, y: number, width = 140, height = 
 }
 /** Open sea in the lower right corner. */
 const sea = (page: Page): Promise<Buffer> => painting(page, 1130, 610)
+/** The boathouse shore at the left edge. It is full of detail on every level, while calm grey water has few colours of its own. */
+const shore = (page: Page): Promise<Buffer> => painting(page, 60, 330)
 /** The number of different colours, one for a blank canvas, and how strong they are, from 0 for grey to 255. */
 const look = (page: Page, picture: Buffer): Promise<{ colours: number; strength: number; warmShare: number }> => page.evaluate(async (data) => {
   const image = new Image()
@@ -123,7 +127,7 @@ test('losing graphics during the first upload does not leave a blank island', as
   } finally { resume() }
   await loaded(page)
   await expect(page.locator('canvas.scene').first()).toBeVisible()
-  await expect.poll(async () => colours(page, await sea(page))).toBeGreaterThan(RICH)
+  await expect.poll(async () => colours(page, await shore(page))).toBeGreaterThan(RICH)
 })
 
 test('the painting comes back after the system has taken the graphics away', async ({ page, browserName }) => {
@@ -139,7 +143,7 @@ test('the painting comes back after the system has taken the graphics away', asy
   const { taps } = await playLevel(page, { tapped: async (count) => count >= 3 })
   expect(taps).toBe(3)
   await page.evaluate(() => (window as unknown as { tool: WEBGL_lose_context }).tool.restoreContext())
-  await expect.poll(async () => colours(page, await sea(page))).toBeGreaterThan(RICH)
+  await expect.poll(async () => colours(page, await shore(page))).toBeGreaterThan(RICH)
 })
 
 for (const [what, breakIt] of [
@@ -185,7 +189,7 @@ test('island prints compare the whole painting on a phone and leave progress int
     window.Cove = { postMessage(data) {
       const msg = JSON.parse(data)
       if (msg.action === 'photo' && msg.jpeg.startsWith('/9j/') && msg.jpeg.length < 4194304) {
-        this.onmessage?.({ data: JSON.stringify({ photo: 'cancelled' }) })
+        this.onmessage?.({ data: JSON.stringify({ id: msg.id, photo: 'cancelled' }) })
       }
     } }
   })
@@ -218,6 +222,57 @@ test('island prints compare the whole painting on a phone and leave progress int
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
   expect(await saved(page)).toEqual(initial)
+})
+
+async function trackPoses(page: Page, frames: Record<string, string>): Promise<void> {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.addInitScript((poses) => {
+    const pen = CanvasRenderingContext2D.prototype
+    const { clearRect, drawImage } = pen
+    pen.clearRect = function (...args) {
+      if (this.canvas.matches('.life')) this.canvas.dataset.actors = ''
+      clearRect.apply(this, args)
+    }
+    pen.drawImage = function (image, ...args: number[]) {
+      const pose = poses[args.slice(0, 4).join()]
+      if (pose && this.canvas.matches('.life')) this.canvas.dataset.actors += pose + ' '
+      Reflect.apply(drawImage, this, [image, ...args])
+    }
+  }, frames)
+}
+
+async function visiblePoses(page: Page): Promise<string[]> {
+  // Force a fresh frame with the card in place, even with reduced motion.
+  const canvas = page.locator('canvas.life')
+  await canvas.evaluate((element) => element.removeAttribute('data-actors'))
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await expect(canvas).toHaveAttribute('data-actors', /\S/)
+  return (await canvas.getAttribute('data-actors'))!.trim().split(' ').sort()
+}
+
+test('Otto appears only on the jetty when he thanks the player at the boathouse', async ({ page }) => {
+  await trackPoses(page, { [frameOf('otto').join()]: 'jetty', [frameOf('oars').join()]: 'boat', [poseFrame(4).join()]: 'fishing', [poseFrame(5).join()]: 'catch' })
+  const { progress, last } = almostWon(103, {
+    pinewoodStart: 111, place: 0, done: [1, 2], told: { otto: 3 }, wish: { who: 'otto', find: 'bell', sets: 4, made: 4, story: false },
+  })
+  await openLevel(page, progress)
+  await tapTile(page, last)
+  await expect(page.locator('.end-card')).toContainText('Otto, the boat builder')
+  expect(await visiblePoses(page)).toEqual(['jetty'])
+})
+
+test('the windmill finale shows each café guest once, including Magnus', async ({ page }) => {
+  await trackPoses(page, {
+    [frameOf('magnus').join()]: 'magnus', [frameOf('nadia').join()]: 'nadia', [frameOf('hilda').join()]: 'hilda',
+    [poseFrame(2).join()]: 'hilda', [poseFrame(3).join()]: 'hilda',
+  })
+  const { progress, last } = almostWon(110, {
+    pinewoodStart: 111, place: 8, done: [0, 1, 2, 3, 4, 5, 6, 7, 9], told: { magnus: 1, nadia: 1, hilda: 1 },
+  })
+  await openLevel(page, progress)
+  await tapTile(page, last)
+  await expect(page.locator('.end-card')).toBeVisible()
+  expect(await visiblePoses(page)).toEqual(['hilda', 'magnus', 'nadia'])
 })
 
 test('skipping the season celebration leaves the already saved win and its rewards alone', async ({ page }) => {

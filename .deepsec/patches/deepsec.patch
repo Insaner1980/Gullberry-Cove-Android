@@ -19,7 +19,16 @@ diff --git a/dist/cli.mjs b/dist/cli.mjs
 +    wrapper_default = __topLevelCreateRequire(require.resolve("ink"))("ws");
    }
  });
-@@ -66556,6 +66548,9 @@
+@@ -66544,6 +66536,8 @@
+             analysisHistory: [],
+             status: "pending"
+           };
++          // Leave both the lock and the old hash intact so the next scan detects edits.
++          if (record.status === "processing" && record.lockedByRunId) continue;
+           upserted.set(relPath, record);
+         }
+         for (const m2 of matches) {
+@@ -66556,6 +66550,9 @@
          }
          const _stat = fs3.statSync(path5.join(root, relPath));
          const hash = crypto3.createHash("sha256").update(content).digest("hex");
@@ -29,7 +38,7 @@ diff --git a/dist/cli.mjs b/dist/cli.mjs
          record.lastScannedAt = (/* @__PURE__ */ new Date()).toISOString();
          record.lastScannedRunId = runId;
          record.fileHash = hash;
-@@ -69027,6 +69022,17 @@
+@@ -69027,6 +69024,17 @@
    }
  }
  var CODEX_ENV_ALLOWLIST = /* @__PURE__ */ new Set([
@@ -47,7 +56,7 @@ diff --git a/dist/cli.mjs b/dist/cli.mjs
    // Shell + locale
    "PATH",
    "HOME",
-@@ -69067,7 +69073,7 @@
+@@ -69067,7 +69075,7 @@
    const env3 = {};
    for (const [k2, v2] of Object.entries(process.env)) {
      if (typeof v2 !== "string") continue;
@@ -56,7 +65,7 @@ diff --git a/dist/cli.mjs b/dist/cli.mjs
        env3[k2] = v2;
      }
    }
-@@ -69095,6 +69101,10 @@
+@@ -69095,6 +69103,10 @@
    return haveApiToken ? null : findCodexSubscriptionAuth();
  }
  function buildCodexInvocation(requestedCyberAccessProgram) {
@@ -67,7 +76,7 @@ diff --git a/dist/cli.mjs b/dist/cli.mjs
    const subscriptionHome = findCodexSubscriptionHome();
    const codexHome = makeCodexHome();
    if (subscriptionHome) {
-@@ -69112,6 +69122,7 @@
+@@ -69112,6 +69124,7 @@
      if (!process.env.RUST_LOG) extras.RUST_LOG = "info";
    }
    const pluginLockdown = {
@@ -75,7 +84,7 @@ diff --git a/dist/cli.mjs b/dist/cli.mjs
      features: {
        plugins: false,
        remote_plugin: false
-@@ -79700,6 +79711,7 @@ async function revalidateCommand(opts) {
+@@ -79700,6 +79713,7 @@ async function revalidateCommand(opts) {
    if (result.revalidated === 0 && !opts.force) {
      console.log(
        `  ${DIM}Tip: pass ${RESET}${BOLD}--force${RESET}${DIM} to revalidate findings again (e.g. after fixes).${RESET}`
@@ -83,7 +92,7 @@ diff --git a/dist/cli.mjs b/dist/cli.mjs
    }
 +  await exportCommand({ projectId, format: "md-dir", out: "./findings" });
  }
-@@ -83908,13 +83920,14 @@
+@@ -83908,13 +83922,14 @@
  async function extractTarballLocally(tarPath, destDir, onSkip) {
 +  const { list, extract } = await import("tar");
    const violations = [];
@@ -100,7 +109,7 @@ diff --git a/dist/cli.mjs b/dist/cli.mjs
        if (entry.type === "Directory") return;
        if (entry.type !== "File") {
          violations.push(`"${entry.path}" has type ${entry.type}`);
-@@ -83970,7 +83983,7 @@
+@@ -83970,7 +83985,7 @@
    const recordPaths = entryPaths.filter(isFileRecordPath);
    await withExtractLock(destDir, async () => {
      const hostSnapshot = snapshotFileRecords(destDir, recordPaths);

@@ -24,6 +24,20 @@ export function useProgram(gl: WebGL2RenderingContext, fragment: string, units: 
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
   return program
 }
+/** Let the browser present frames while the GPU finishes a full island painting. */
+export async function finishPainting(gl: WebGL2RenderingContext): Promise<void> {
+  const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+  if (!fence) return
+  try {
+    gl.flush()
+    // This is a scheduling hint. Fall back to the usual implicit wait if the driver stalls.
+    const until = performance.now() + 1000
+    while (performance.now() < until && !gl.isContextLost() && gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED) {
+      await new Promise(resolve => setTimeout(resolve, 16))
+    }
+  } finally { gl.deleteSync(fence) }
+}
+
 /** Makes an empty texture and leaves it bound. */
 export function newTexture(gl: WebGL2RenderingContext, unit: number, wrap: number, shrink: number): WebGLTexture {
   const texture = gl.createTexture()

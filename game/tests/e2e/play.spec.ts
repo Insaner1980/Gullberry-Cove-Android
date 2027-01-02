@@ -4,10 +4,49 @@ import { ISLES } from '../../src/content/seasons.ts'
 import { AS_NEW } from '../../src/save/progress.ts'
 import { almostLost, ALMOST_NEW, almostWon, at, enter, expect, freeTiles, islandPoint, loaded, open, openLevel, playLevel, fiveSets, press, stocked, ready, saved, tapIsland, tapTile, test, toNext } from './driver.ts'
 
+test('the last free slot is marked before the visiting gull', async ({ page }) => {
+  const { progress } = almostLost(74)
+  await openLevel(page, progress)
+  const slots = page.locator('.tray-shelf .slot')
+  await expect(slots.last().locator('.gull')).toBeVisible()
+  await expect(slots.last().locator('.gull b')).toHaveText('Gull flies in 10 sets')
+  await expect(slots.last().locator('.gull')).toHaveAccessibleName('The gull leaves after 10 more sets')
+  // The mark is a layer of its own over the slot, so that it can fade in without painting the shelf again.
+  const mark = (slot: number) => slots.nth(slot).evaluate(e => {
+    const { content, opacity, outlineColor, outlineStyle, outlineWidth } = getComputedStyle(e, '::after')
+    return content === 'none' || opacity === '0' ? null : { opacity, outlineColor, outlineStyle, outlineWidth, sign: getComputedStyle(e, '::before').content }
+  })
+  await expect.poll(() => mark(5)).toEqual({ opacity: '1', outlineColor: 'rgb(255, 119, 82)', outlineStyle: 'solid', outlineWidth: '3px', sign: '"!"' })
+  for (const other of [0, 1, 2, 3, 4, 6]) {
+    expect(await mark(other)).toBeNull()
+    await expect(slots.nth(other)).toHaveCSS('outline-style', 'none')
+  }
+})
+
+test('the tide counter clears the last lighthouse tile and the shelf after rotation', async ({ page }) => {
+  const { progress } = almostWon(100)
+  progress.settings.tips = false
+  progress.settings.reduceMotion = 'on'
+  await openLevel(page, progress)
+  await page.evaluate(() => document.documentElement.style.setProperty('--safe-t', '24px'))
+  for (const [width, height] of [[856, 384], [320, 713], [713, 320]] as const) {
+    await page.setViewportSize({ width, height })
+    const counter = page.locator('.tide-count')
+    await expect(counter).toBeInViewport({ ratio: 1 })
+    await expect.poll(() => counter.evaluate(e => {
+      const box = e.getBoundingClientRect()
+      return [...document.querySelectorAll('.tile:not(.shelved), .tray-shelf')].every(item => {
+        const r = item.getBoundingClientRect()
+        return box.right <= r.left || box.left >= r.right || box.bottom <= r.top || box.top >= r.bottom
+      })
+    })).toBe(true)
+  }
+})
+
 test('a new player starts at once, and the hand shows the first tap', async ({ page }) => {
   await open(page)
   await expect(page.locator('.level-title')).toContainText('Level 1')
-  await expect(page.locator('.notice')).toHaveText('Find three of the same!')
+  await expect(page.locator('.notice')).toHaveText('Tap three matching tiles!')
   await expect(page.locator('.guide-glove')).toBeVisible()
   expect((await playLevel(page)).taps).toBe(9)
   await expect(page.locator('.end-card')).toContainText('Boathouse: alive again!')
@@ -123,6 +162,27 @@ test('matching with the last shelf space announces one coin', async ({ page }) =
   expect((await saved(page)).coins).toBe(progress.coins + 1)
 })
 
+test('a clipped rescue price must be revealed before spending coins', async ({ page }) => {
+  const { progress, last } = almostLost(70, { coins: 200 })
+  await openLevel(page, progress)
+  await tapTile(page, last)
+  const price = page.locator('.rescue-price')
+  await expect(price).toHaveText('100 coins')
+  const card = page.locator('.end-card')
+  await card.evaluate((node) => {
+    node.style.maxHeight = '80px'
+    node.scrollTop = 0
+  })
+  await expect(price).not.toBeInViewport()
+  await price.dispatchEvent('click')
+  expect((await saved(page)).coins).toBe(200)
+  await expect(price).toBeInViewport()
+  await card.evaluate((node) => node.style.removeProperty('max-height'))
+  await price.click()
+  await expect(card).toHaveCount(0)
+  expect((await saved(page)).coins).toBe(100)
+})
+
 test('a full shelf offers one free rescue, then costs coins or a new try', async ({ page }) => {
   const { progress, last } = almostLost(9, { coins: 0 })
   progress.records.streak = progress.records.bestStreak = 3
@@ -138,6 +198,7 @@ test('a full shelf offers one free rescue, then costs coins or a new try', async
   for (let guard = 0; guard < 40 && await page.locator('.end-card').count() === 0; guard++) await tapWorst(page)
   await expect(page.locator('.end-card')).toBeVisible()
   await expect(page.getByRole('button', { name: /Put three back/ })).toHaveCount(0)
+  await expect(page.locator('.rescue-shortage')).toContainText('more coins')
   await press(page, 'Try again')
   await ready(page)
   await expect(page.locator('.tile.shelved')).toHaveCount(0)
@@ -168,6 +229,62 @@ for (const [level, wiggles] of [[13, true], [15, false]] as const) test(`level $
   await openLevel(page, at(level))
   await page.clock.fastForward(20_000)
   expect(await page.evaluate(() => (window as unknown as { hints: number }).hints) > 0).toBe(wiggles)
+})
+
+test('Shuffle preserves a free use and a clean win on the last tile', async ({ page }) => {
+  const { progress, last } = almostWon(12)
+  progress.helpers.shuffle = 1
+  progress.records.cleanStreak = progress.records.bestClean = 2
+  progress.settings.tips = false
+  await openLevel(page, progress)
+  const shuffle = page.locator('.helper.shuffle')
+  await expect(shuffle).toBeDisabled()
+  await expect(shuffle).toHaveCSS('filter', 'grayscale(1)')
+  const before = await saved(page)
+  // Even an event delivered past the disabled button must not spend a helper.
+  await shuffle.dispatchEvent('click')
+  expect(await saved(page)).toEqual(before)
+  await tapTile(page, last)
+  await expect.poll(async () => (await saved(page)).records.cleanStreak).toBe(3)
+})
+
+test('Shuffle stops charging coins when only identical tiles remain', async ({ page }) => {
+  const game = fiveSets(12)
+  game.pile.lying = [9, 10, 11, 12, 13, 14]
+  game.landed = 3
+  const progress = at(12, { game, coins: 100 })
+  progress.helpers.shuffle = 0
+  progress.settings.tips = false
+  progress.settings.reduceMotion = 'on'
+  await openLevel(page, progress)
+  const shuffle = page.locator('.helper.shuffle')
+  await expect(shuffle).toBeEnabled()
+  for (const id of [9, 10, 11]) await tapTile(page, id)
+  await expect(shuffle).toBeDisabled()
+  const before = await saved(page)
+  await shuffle.dispatchEvent('click')
+  expect(await saved(page)).toEqual(before)
+})
+
+test('a double tap cannot turn the last free Shuffle into a paid one', async ({ page }) => {
+  await openLevel(page, at(12, { game: fiveSets(12), coins: 100 }))
+  const shuffle = page.locator('.helper.shuffle')
+  await shuffle.dblclick({ delay: 50 })
+  expect(await saved(page)).toMatchObject({ coins: 100, helpers: { shuffle: 0 } })
+  await expect(shuffle).toHaveAccessibleName('Shuffle, costs 50 coins')
+  await page.waitForTimeout(600)
+  await shuffle.click()
+  expect((await saved(page)).coins).toBe(50)
+})
+
+test('Shuffle still costs 50 coins on a mixed board and keeps the shelf', async ({ page }) => {
+  const progress = at(12, { game: fiveSets(12), coins: 50 })
+  progress.helpers.shuffle = 0
+  await openLevel(page, progress)
+  await tapTile(page, 0)
+  await press(page, /^Shuffle/)
+  expect(await saved(page)).toMatchObject({ coins: 0, game: { helped: true, pile: { shelf: [0] } } })
+  await expect(page.locator('.helper.shuffle')).toBeDisabled()
 })
 
 test('helpers do what they say and are used up', async ({ page }) => {
@@ -248,7 +365,7 @@ test('an islander comes home when their wish is granted, and the next one asks',
 test('every set of the wanted find counts, and stays counted after a reload', async ({ page }) => {
   await openLevel(page, at(12, { ...helped, wish: { ...bell, made: 0 } }))
   await playLevel(page, { tapped: async () => ((await saved(page)).wish?.made ?? 0) > 0 })
-  await expect(page.locator('.level > .wish-chip .done')).toHaveCount(1)
+  await expect(page.locator('.level > .wish-chip .chip-need')).toHaveText('1/2 sets')
   await page.reload()
   await expect(page.locator('.home-screen .wish-chip')).toHaveAccessibleName('Otto asks for Brass bell: 1 of 2 sets')
   await page.locator('.home-screen .wish-chip').click()
@@ -403,10 +520,25 @@ test('Rosa gives her thanks and only the radio changes stations', async ({ page 
   await expect(page.locator('.bubble b')).toHaveText('Rosa’s radio')
 })
 
+test('new collections explain how to fill them and use the full animal count', async ({ page }) => {
+  await open(page, './', at(2))
+  await press(page, 'Finds')
+  await press(page, 'Islanders')
+  await expect(page.locator('.album-hint')).toContainText('Complete wishes')
+  await press(page, 'Animals')
+  await expect(page.locator('.collection-progress')).toHaveText('0 of 23 found')
+  await expect(page.locator('.album-hint')).toContainText('Win five levels')
+  await expect(page.locator('.album-pages')).toBeHidden()
+})
+
 test('finds and animals tell their story', async ({ page }) => {
   await open(page, './', at(12, { finds: { bottle: 10 } }))
   await press(page, 'Finds')
-  await expect(page.getByRole('button', { name: /^Glass bottle/ })).toContainText('Good as new')
+  await expect(page.getByRole('button', { name: /^Glass bottle/ })).toContainText('Restored')
+  await expect(page.locator('.collection-progress')).toContainText('1 restored')
+  await press(page, /^Glass bottle/)
+  await expect(page.getByRole('dialog', { name: 'Glass bottle' })).toContainText('Restored! You earned 50 coins.')
+  await page.keyboard.press('Escape')
   await press(page, 'Animals')
   await press(page, /^Herring gull/)
   await expect(page.getByRole('dialog', { name: 'Herring gull' })).toContainText('Good to know: Herring gulls stamp')
@@ -438,21 +570,23 @@ test('the golden key opens the locks', async ({ page }) => {
 })
 
 test('high water covers the lowest row, counts its moves and falls again', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await openLevel(page, at(65, helped))
   await expect(page.locator('.notice')).toContainText('tide')
-  await expect(page.locator('.tide-count')).toHaveText('High water in 6')
+  await expect(page.locator('.tide-count')).toHaveText('High water in 6 moves')
   const wave = await page.locator('.tide-count svg').elementHandle()
   await playLevel(page, { tapped: () => page.locator('.tide.high').count().then((n) => n > 0) })
   expect(await wave.evaluate((node) => node.isConnected)).toBe(true)
-  await expect(page.locator('.tide-count')).toHaveText('Water falls in 3')
+  await expect(page.locator('.tide-count')).toHaveText('Water falls in 3 moves')
+  expect(await page.locator('.tide i').first().evaluate(e => getComputedStyle(e, '::before').animationIterationCount)).toBe('1')
   const wet = page.getByRole('button', { name: /under water$/ })
   expect(await wet.count()).toBeGreaterThan(0)
   // The water comes back as it was after a reload.
   await page.reload()
   await enter(page)
-  await expect(page.locator('.tide-count')).toHaveText('Water falls in 3')
+  await expect(page.locator('.tide-count')).toHaveText('Water falls in 3 moves')
   await playLevel(page, { tapped: () => page.locator('.tide.high').count().then((n) => n === 0) })
-  await expect(page.locator('.tide-count')).toHaveText('High water in 6')
+  await expect(page.locator('.tide-count')).toHaveText('High water in 6 moves')
 })
 
 test('the chart unlocks by wins and a voyage gives its treasures only once', async ({ page }) => {
@@ -470,6 +604,8 @@ test('the chart unlocks by wins and a voyage gives its treasures only once', asy
   await page.reload()
   await loaded(page)
   await press(page, 'Sea chart')
+  await expect(page.locator('.route.completed')).toHaveCount(1)
+  await expect(page.locator('.route.completed')).toContainText('Wild Rose Rock')
   await press(page, /Wild Rose Rock/)
   await expect(page.getByText('Otter family at home')).toBeVisible()
   await expect(page.getByText(ISLES[0].note)).toBeVisible()

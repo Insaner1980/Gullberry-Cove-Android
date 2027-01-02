@@ -115,7 +115,8 @@ export async function toNext(page: Page): Promise<Locator> {
   const proceed = card.getByRole('button', { name: 'Continue', exact: true })
   await next.or(welcome).or(present).or(proceed).waitFor({ timeout: 15_000 })
   if (await welcome.count() > 0) { await welcome.click(); await next.or(present).or(proceed).waitFor({ timeout: 15_000 }) }
-  if (await present.count() > 0) await present.click()
+  // After a present the two places come at once, except where a chapter ends.
+  if (await present.count() > 0) { await present.click(); await next.or(proceed).waitFor({ timeout: 15_000 }) }
   if (!await next.count()) { await proceed.click(); await next.waitFor({ timeout: 15_000 }) }
   // Where there are two places to choose from, this is the first one.
   return next

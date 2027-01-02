@@ -1,6 +1,6 @@
 # Run in the Windows account that protects the Gullberry Cove upload key.
 $ErrorActionPreference = 'Stop'
-if ($args -match '^(-[mxh?v]|--(dry-run|task-graph|exclude-task|help|version)(=|$))') {
+if ($args -cmatch '^(-[qiwdsSta]*[mxh?vV]|--(dry-run|task-graph|exclude-task|help|version)(=|$))') {
     throw 'Signing requires a real bundle build without excluded tasks.'
 }
 $keys = Join-Path $env:USERPROFILE '.android\GullberryCove'

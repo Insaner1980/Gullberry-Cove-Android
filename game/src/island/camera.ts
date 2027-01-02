@@ -11,7 +11,11 @@ export const RATIO = WORLD.height / WORLD.width
 /** How much of an upright screen the painting fills. Below it is open water, where the buttons are. */
 const UPRIGHT = 0.90
 /** The view of the home screen. An upright screen shows the middle of the island from top to bottom, with the buttons on the water below. */
-export function wholeIsland({ width, height }: Size): Camera {
+export function wholeIsland({ width, height }: Size, pinewood = false): Camera {
+  if (pinewood) {
+    const across = Math.max(width, height * .78 / RATIO)
+    return { x: width < height ? .56 : .5, y: height / 2 / (across * RATIO) + (width > height ? .07 : 0), zoom: across / width }
+  }
   const across = width > height ? Math.max(width, height / RATIO) : (height * UPRIGHT) / RATIO
   return { x: width > height ? 0.5 : 0.477, y: width > height ? 0.5 : height / 2 / (across * RATIO), zoom: across / width }
 }

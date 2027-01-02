@@ -18,8 +18,10 @@ export function runRewardRequest(
       if (settled) return
       settled = true
       clearTimeout(timer)
-      if (started) hooks.ended()
       resolve(outcome)
+      if (started) {
+        try { hooks.ended() } catch { /* Audio recovery must not block the next request. */ }
+      }
     }
     try {
       request({

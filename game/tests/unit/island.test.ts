@@ -2,8 +2,10 @@ import { describe, expect, it, vi } from 'vitest'
 import { heldUrl, loadImage, loadUnpacked } from '../../src/art/assets.ts'
 import { around, project, wholeIsland } from '../../src/island/camera.ts'
 import * as dye from '../../src/island/dye.ts'
+import { finishPainting } from '../../src/island/gl.ts'
 import { StillPainter } from '../../src/island/still.ts'
 import { Pace, STEPS } from '../../src/island/pace.ts'
+import { COVE, PINEWOOD } from '../../src/content/archipelago.ts'
 import { LANDMARKS, landmarkAt, middleOf } from '../../src/content/landmarks.ts'
 
 it('selects each building at its centre and lit windows', () => {
@@ -32,6 +34,37 @@ it('fetches a fresh copy after either image decoder fails', async () => {
   } finally { vi.unstubAllGlobals() }
 })
 
+it('yields during a season change and releases the fence if the graphics context goes away', async () => {
+  const fence = {}
+  const gl = {
+    SYNC_GPU_COMMANDS_COMPLETE: 1, TIMEOUT_EXPIRED: 2,
+    fenceSync: () => fence, flush: vi.fn(), deleteSync: vi.fn(),
+    isContextLost: vi.fn().mockReturnValueOnce(false).mockReturnValue(true),
+    clientWaitSync: vi.fn(() => 2),
+  }
+  const painting = finishPainting(gl as unknown as WebGL2RenderingContext)
+  expect(gl.clientWaitSync).toHaveBeenCalledWith(fence, 0, 0)
+  expect(gl.deleteSync).not.toHaveBeenCalled()
+  await painting
+  expect(gl.clientWaitSync).toHaveBeenCalledOnce()
+  expect(gl.deleteSync).toHaveBeenCalledWith(fence)
+})
+
+it('cuts win choices from the active painting and releases it on island change', async () => {
+  const picture = { width: 1000, height: 500, close: vi.fn() } as unknown as ImageBitmap
+  const crop = vi.fn().mockResolvedValue('choice')
+  vi.stubGlobal('createImageBitmap', crop)
+  try {
+    dye.keepPreview('summer', COVE, picture)
+    const parts = [{ x: .1, y: .2, width: .3, height: .4 }]
+    expect(await dye.partsOf('summer', parts, COVE)).toEqual(['choice'])
+    expect(crop).toHaveBeenCalledWith(picture, 100, 100, 300, 200)
+    expect(picture.close).not.toHaveBeenCalled()
+    dye.keepPreview('summer', PINEWOOD, { ...picture, close: vi.fn() })
+    expect(picture.close).toHaveBeenCalledOnce()
+  } finally { vi.unstubAllGlobals() }
+})
+
 it('discards an old still painting when the next chapter loads first', async () => {
   vi.stubGlobal('document', { createElement: () => ({ getContext: () => ({}) }) })
   let finish!: (image: ImageBitmap) => void
@@ -41,14 +74,16 @@ it('discards an old still painting when the next chapter loads first', async () 
     .mockImplementation(async () => ({ close: vi.fn() }) as unknown as ImageBitmap)
   try {
     const painter = new StillPainter(document.createElement('canvas'))
-    const first = painter.prepare({ base: 'grey', fresh: 'summer' })
-    const latest = { base: 'summer', fresh: 'autumn' } as const
+    const first = painter.prepare({ island: COVE, base: 'grey', fresh: 'summer' })
+    const latest = { island: PINEWOOD, base: 'summer', fresh: 'autumn' } as const
     await painter.prepare(latest)
     finish(old)
     await expect(first).rejects.toThrow('interrupted')
     expect(old.close).toHaveBeenCalledOnce()
     await painter.prepare(latest)
     expect(make).toHaveBeenCalledTimes(4)
+    await painter.prepare({ ...latest, island: COVE })
+    expect(make).toHaveBeenCalledTimes(6)
   } finally { make.mockRestore(); vi.unstubAllGlobals() }
 })
 
@@ -106,6 +141,18 @@ describe('pace of the living painting', () => {
     for (let i = 0; i < 1000; i++) pace.watch(now += i % 20 === 0 ? 180 : 1000 / 60)
     expect(pace.step).toBe(STEPS[0])
   })
+  it('backs off when every fifth frame stalls during picks, but keeps island detail away from play', () => {
+    const board = new Pace(), island = new Pace()
+    let now = 0
+    for (let i = 1; i <= 80; i++) {
+      if (i % 20 === 1) board.tap(now)
+      now += i % 5 === 0 ? 40 : 16
+      board.watch(now)
+      island.watch(now)
+    }
+    expect(board.step).toBe(STEPS[1])
+    expect(island.step).toBe(STEPS[0])
+  })
   it('never goes back', () => {
     const pace = new Pace()
     // Two looks at 38 frames each, so nothing slow is left over.
@@ -159,19 +206,40 @@ describe('pace of the living painting', () => {
     pace.settle()
     expect(pace.waitForTile(1740, 1730)).toBe(false)
   })
+  it('reduces idle redraws more behind the board and backs off on a slow device', () => {
+    const pace = new Pace()
+    const board = pace.idleInterval(true), island = pace.idleInterval(false)
+    expect(board).toBeGreaterThan(island)
+    run(pace, 40, 100)
+    expect(pace.idleInterval(true)).toBeGreaterThan(board)
+    expect(pace.idleInterval(false)).toBeGreaterThan(island)
+  })
   it('defers expensive island updates during a burst on a slow board only', () => {
     const pace = new Pace()
     run(pace, 16, 20)
     pace.tap(320)
-    expect(pace.picking(336)).toBe(false)
+    expect(pace.picking(336, 320)).toBe(false)
     pace.watch(400)
-    expect(pace.picking(401)).toBe(true)
+    expect(pace.picking(401, 336)).toBe(true)
     pace.tap(610)
-    expect(pace.picking(900)).toBe(true)
-    expect(pace.picking(971)).toBe(false)
+    expect(pace.picking(900, 336)).toBe(true)
+    expect(pace.picking(971, 336)).toBe(false)
     pace.tap(990)
     pace.settle()
-    expect(pace.picking(991)).toBe(false)
+    expect(pace.picking(991, 971)).toBe(false)
+  })
+  it('keeps the island out of the match flash but updates it between flights during a long burst', () => {
+    const pace = new Pace()
+    run(pace, 40, 100)
+    pace.tap(4000)
+    expect(pace.picking(4370, 3980)).toBe(true)
+    pace.tap(4450)
+    expect(pace.picking(4900, 3980)).toBe(true)
+    pace.tap(4900)
+    expect(pace.picking(5050, 3980)).toBe(true)
+    expect(pace.picking(5150, 3980)).toBe(false)
+    expect(pace.picking(5300, 5150)).toBe(true)
+    expect(pace.picking(5500, 5150)).toBe(false)
   })
   it('defers a change of resolution until the last pick has had time to move', () => {
     const pace = new Pace()
@@ -180,10 +248,26 @@ describe('pace of the living painting', () => {
     expect(pace.canResize(99)).toBe(false)
     pace.tap(250)
     expect(pace.canResize(449)).toBe(false)
-    expect(pace.canResize(450)).toBe(true)
+    expect(pace.canResize(459)).toBe(false)
+    expect(pace.canResize(460)).toBe(true)
     pace.tap(500)
     pace.settle()
     expect(pace.canResize(501)).toBe(true)
+  })
+  it('skips the intermediate resize during repeated picks but still reaches the final resolution', () => {
+    const pace = new Pace()
+    run(pace, 40, 38)
+    expect(pace.step).toBe(STEPS[1])
+    pace.tap(1520)
+    expect(pace.canResize(1810)).toBe(false)
+    pace.tap(1960)
+    expect(pace.canResize(2509)).toBe(false)
+    expect(pace.canResize(2510)).toBe(true)
+    run(pace, 40, 38, 1520)
+    expect(pace.step).toBe(STEPS[2])
+    pace.tap(3040)
+    expect(pace.canResize(3240)).toBe(false)
+    expect(pace.canResize(3250)).toBe(true)
   })
   it('does not take a hidden tab for a slow device', () => {
     const pace = new Pace()

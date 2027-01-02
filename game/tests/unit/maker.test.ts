@@ -15,12 +15,12 @@ it('keeps the original deals when a waiting level overtakes background work and 
   const pending: (() => void)[] = []
   const sent: number[] = []
   class TestWorker {
-    onmessage?: (event: { data: Score | number }) => void
+    onmessage?: (event: { data: Score | Omit<Score, 'tiles'> }) => void
     postMessage(work: Work): void {
       sent.push(work.order.level)
       pending.push(() => {
         const result = score(work)
-        this.onmessage!({ data: 'tiles' in work.trial ? result.wins : result })
+        this.onmessage!({ data: 'tiles' in work.trial ? { wins: result.wins, early: result.early } : result })
       })
     }
   }
@@ -45,15 +45,38 @@ it('keeps the original deals when a waiting level overtakes background work and 
   } finally { vi.unstubAllGlobals() }
 })
 
+it('promotes a near-win preview without restarting it or discarding the current deal', async () => {
+  let sent = 0
+  class TestWorker {
+    onmessage?: (event: { data: Score }) => void
+    postMessage(work: Work): void {
+      sent++
+      queueMicrotask(() => this.onmessage!({ data: score(work) }))
+    }
+  }
+  vi.stubGlobal('Worker', TestWorker)
+  vi.stubGlobal('navigator', { hardwareConcurrency: 8 })
+  try {
+    const maker = new Maker(memory(), 3)
+    const current = maker.get(3, 0, 0)
+    const preview = maker.get(4, 0, 0, 'soon')
+    expect(sent).toBe(3)
+    expect(maker.get(4, 0, 0, true)).toBe(preview)
+    expect(maker.repeat(3)).toBe(current)
+    expect(maker.get(4, 0, 0)).toBe(preview)
+    expect(await preview).toEqual(makeLevel(4))
+  } finally { vi.unstubAllGlobals() }
+})
+
 it('drops queued trials of a superseded preview and keeps the requested difficulty', async () => {
   let obsolete = 0
   class TestWorker {
-    onmessage?: (event: { data: Score | number }) => void
+    onmessage?: (event: { data: Score | Omit<Score, 'tiles'> }) => void
     postMessage(work: Work): void {
       if (work.order.ease === -0.04) obsolete++
       queueMicrotask(() => {
         const result = score(work)
-        this.onmessage!({ data: 'tiles' in work.trial ? result.wins : result })
+        this.onmessage!({ data: 'tiles' in work.trial ? { wins: result.wins, early: result.early } : result })
       })
     }
   }

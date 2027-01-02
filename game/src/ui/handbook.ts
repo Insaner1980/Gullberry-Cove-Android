@@ -17,7 +17,8 @@ export function sample(name: string): HTMLElement {
   const tile = h('span', { class: 'sample', 'aria-hidden': 'true' })
   if (wrap) tile.classList.add('sample-' + wrap)
   if (id === '_') tile.classList.add('vacant')
-  else if (id === 'magnet' || id === 'home' || id === 'trophy' || id === 'sound' || id === 'muted') tile.append(icon(id))
+  else if (id === 'magnet' || id === 'home' || id === 'trophy') tile.append(h('i', { class: 'sample-' + id }))
+  else if (id === 'sound' || id === 'muted') tile.append(icon(id))
   else if (id.startsWith('person-')) tile.append(portrait(id.slice(7)))
   else if (id === 'person') tile.append(portrait('rosa'))
   else if (id === 'gift' || id === 'open' || id === 'coin') tile.append(picture(samplePictures[id]))
@@ -36,7 +37,7 @@ function addWrap(tile: HTMLElement, wrap: string): void {
 
 const example = (topic: Topic, progress?: Progress): HTMLElement => {
   const wish = topic === 'wish' ? progress?.wish : null
-  const lesson = wish ? { before: new Array(3).fill(wish.find + ':wish').join(' '), action: 'Match three to fill one mark', after: `person-${wish.who} coin` } : LESSONS[topic]
+  const lesson = wish ? { before: new Array(3).fill(wish.find + ':wish').join(' '), demo: LESSONS.wish.demo, after: `person-${wish.who} coin` } : LESSONS[topic]
   const strip = (items: string): HTMLElement => h('div', { class: 'sample-row' }, ...items.split(' ').map(sample))
   const before = strip(topic === 'magnet' ? 'jar jar jar' : lesson.before)
   if (topic === 'basics' || topic === 'shelf' || topic === 'daily') {
@@ -45,7 +46,7 @@ const example = (topic: Topic, progress?: Progress): HTMLElement => {
     before.querySelector('.vacant')!.append(incoming)
   }
   return h('div', { class: 'example example-' + topic },
-    h('div', { class: 'demo-step' }, before, h('span', { text: topic === 'magnet' ? 'Pull in the missing tiles to finish a set.' : lesson.action })),
+    h('div', { class: 'demo-step' }, before, h('span', { text: lesson.demo })),
     h('div', { class: 'demo-step result' }, strip(lesson.after), h('strong', { text: RESULTS[topic] })))
 }
 
@@ -181,20 +182,26 @@ export function openGuide(start?: Topic, { progress, tour: startTour = false, pr
     const skipper = h('i', { class: 'pip lesson-skipper', 'aria-hidden': 'true' })
     skipper.style.backgroundPosition = ((position - 1) % 5 * 25) + '% ' + (Math.floor((position - 1) / 5) * 20) + '%'
     const replay = (): void => {
+      if (!preview) see.firstElementChild!.textContent = 'Try it'
       art.replaceChildren(example(topic, progress))
       art.scrollIntoView({ block: 'nearest' })
     }
     const tryExample = (): void => {
       const board = art.querySelector<HTMLElement>('.example')!
       board.classList.add('trying')
-      const target = board.querySelector<HTMLElement>('.sample-row > .sample:last-child')!
+      const caption = board.querySelector('.demo-step > span')!
+      caption.textContent = lesson.action
+      see.firstElementChild!.textContent = 'Restart'
+      const target = board.querySelector<HTMLElement>('.sample-row > :is(.sample-key, .sample:has(.incoming), .sample:last-child)')!
       target.removeAttribute('aria-hidden')
-      const tap = h('button', { type: 'button', class: 'try-sample', 'aria-label': LESSONS[topic].action,
+      const tap = h('button', { type: 'button', class: 'try-sample', 'aria-label': lesson.action,
         onclick: () => {
           target.setAttribute('aria-hidden', 'true')
           tap.remove()
+          caption.textContent = lesson.demo
           board.classList.remove('trying')
           board.classList.add('solved')
+          see.firstElementChild!.textContent = 'Try again'
           board.querySelector('.result')!.setAttribute('role', 'status')
           focusOn(see)
         } })
@@ -203,10 +210,11 @@ export function openGuide(start?: Topic, { progress, tour: startTour = false, pr
     }
     const see = wideButton(preview ? 'Try for free' : 'Try it', 'primary', preview ?? (() => { replay(); tryExample() }))
     const actions = h('div', { class: 'guide-buttons' }, step('previous', tips[position - 2]), see, step('next', tips[position]))
-    const links = h('div', { class: 'lesson-links' }, link('Replay', replay), link('Got it!', sheet.close))
+    const links = h('div', { class: 'lesson-links' }, link('Close guide', sheet.close))
     const more = h('details', { class: 'lesson-info' }, h('summary', { text: 'Learn more' }), h('p', { text: lesson.text }))
+    links.append(more, link('Show demo', replay))
     page.replaceChildren(nav, h('div', { class: 'pip-intro' }, skipper, h('div', {},
-      h('h3', { text: lesson.title }), h('p', { text: description }))), art, actions, links, more)
+      h('h3', { text: lesson.title }), h('p', { text: description }))), art, actions, links)
     top()
   }
   if (start || startTour) read(start ?? tips[0]!, practise)

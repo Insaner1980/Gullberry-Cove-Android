@@ -30,6 +30,70 @@ class GameTest {
         }
     }
 
+    @Test fun pinewoodChartAndReturn() {
+        check(BuildConfig.APPLICATION_ID.endsWith(".instrumented"))
+        ActivityScenario.launch(MainActivity::class.java).use { game ->
+            game.await("!!window.coveBack && !document.querySelector('#loading')")
+            val key = "finnvek.gullberryCove.save.v2"
+            game.evaluate(
+                """localStorage.removeItem('$key.backup')
+                    localStorage.setItem('$key', JSON.stringify({version:10, level:103, pinewoodStart:121}))"""
+            )
+            game.recreate()
+            game.await("document.querySelector('#loading button')?.textContent === 'Try again'")
+            assertEquals("121", game.evaluate("JSON.parse(localStorage.getItem('$key')).pinewoodStart"))
+            game.evaluate(
+                """localStorage.setItem('$key', JSON.stringify({
+                    version:10, level:137, pinewoodStart:101, place:4, done:[0,1,2,3,5,6],
+                    day:'9999-12-31', settings:{tips:false, reduceMotion:'on', muted:true}
+                }))"""
+            )
+            game.evaluate("document.querySelector('#loading button').click()")
+            val problems = mutableListOf<String>()
+            game.await("document.querySelector('.play')?.textContent.includes('Forest Nursery') && !document.querySelector('#loading')")
+            for (orientation in listOf(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE)) {
+                game.onActivity { it.requestedOrientation = orientation }
+                val portrait = orientation == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                game.await(if (portrait) "innerWidth < innerHeight" else "innerWidth > innerHeight")
+                for ((width, zoom) in listOf(-1 to 100, 320 to 100, -1 to 200, 320 to 200)) {
+                    game.onActivity { activity ->
+                        val web = activity.web
+                        web.layoutParams = web.layoutParams.apply {
+                            this.width = if (width < 0) width else (width * activity.resources.displayMetrics.density).roundToInt()
+                        }
+                        web.settings.textZoom = zoom
+                    }
+                    game.await(if (width > 0) "Math.abs(innerWidth - 320) <= 1" else "innerWidth > 321")
+                    game.evaluate("document.documentElement.classList.toggle('large-text', $zoom == 200)")
+                    game.await("document.querySelector('.season')?.innerText.includes('Pinewood')")
+                    game.evaluate("document.querySelector('.chart-button').click()")
+                    game.await("document.querySelectorAll('dialog .destination').length === 2 && !document.querySelector('dialog').getAnimations().length")
+                    game.evaluate("requestAnimationFrame(() => requestAnimationFrame(() => window.layoutReady = true))")
+                    game.await("window.layoutReady === true")
+                    game.evaluate("window.layoutReady = false")
+                    val clipped = game.evaluate(
+                        """(() => {
+                            const items = [...document.querySelectorAll('.season,.play,.chart-button,.chart-tabs button,.destination,.sheet-body > .plain,.marina button')]
+                            return items.filter(b => {
+                                b.scrollIntoView({block:'center'})
+                                const r = b.getBoundingClientRect()
+                                return r.left < -1 || r.right > innerWidth + 1 || r.top < -1 || r.bottom > innerHeight + 1 ||
+                                    r.height < 44 || b.scrollWidth > b.clientWidth + 2
+                            }).map(b => [b.innerText, b.clientWidth, b.scrollWidth, b.offsetHeight])
+                        })()"""
+                    )
+                    if (clipped != "[]") problems.add("portrait=$portrait width=$width zoom=$zoom $clipped")
+                    game.evaluate("document.querySelector('.destination').click()")
+                    game.await("document.querySelector('.season')?.innerText.includes('Visiting')")
+                    assertEquals("true", game.evaluate("window.coveBack()"))
+                    game.await("document.querySelector('.season')?.innerText.includes('Pinewood')")
+                }
+                game.onActivity { it.web.layoutParams = it.web.layoutParams.apply { this.width = -1 } }
+            }
+            assertEquals(emptyList<String>(), problems)
+        }
+    }
+
     @Test fun localGameRotationAndTextZoom() {
         ActivityScenario.launch(MainActivity::class.java).use { game ->
             game.await("!!window.coveBack && !document.querySelector('#loading') && !!window.Cove")

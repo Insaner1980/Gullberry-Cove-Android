@@ -16,7 +16,7 @@ export function createPlatform(bridge: Bridge | undefined = globalThis.window?.C
   let pause: (paused: boolean) => void = () => undefined
   let sequence = 0
   let pending: AdCallbacks | undefined
-  let photo: ((result: string) => void) | undefined
+  let photo: { id: string; finish(result: string): void } | undefined
   const post = (action: string, data = {}): boolean => {
     if (!bridge) return false
     try { bridge.postMessage(JSON.stringify({ action, ...data })); return true } catch { return false }
@@ -39,7 +39,7 @@ export function createPlatform(bridge: Bridge | undefined = globalThis.window?.C
       if (!paused) for (const event of deferred.splice(0)) post(event.action, event.data)
       pause(paused)
     }
-    if (typeof msg.photo === 'string') { photo?.(msg.photo); photo = undefined }
+    if (photo && msg.id === photo.id && typeof msg.photo === 'string') photo.finish(msg.photo)
     if (typeof msg.status === 'string' && ['unavailable', 'checking', 'free', 'checkout', 'pending', 'owned'].includes(msg.status)) {
       state = { status: msg.status as Status, price: typeof msg.price === 'string' ? msg.price : undefined,
         breakReady: msg.status === 'free' && msg.breakReady === true,
@@ -87,8 +87,15 @@ export function createPlatform(bridge: Bridge | undefined = globalThis.window?.C
     },
     savePhoto(jpeg: string, done: (result: string) => void, share = false) {
       if (photo || jpeg.length > 4194304) return done('failed')
-      photo = done
-      if (!post(share ? 'share' : 'photo', { jpeg })) { photo = undefined; done('failed') }
+      const id = crypto.randomUUID()
+      const timer = setTimeout(() => finish('failed'), 120_000)
+      function finish(result: string): void {
+        clearTimeout(timer)
+        photo = undefined
+        done(result)
+      }
+      photo = { id, finish }
+      if (!post(share ? 'share' : 'photo', { id, jpeg })) finish('failed')
     },
   }
 }

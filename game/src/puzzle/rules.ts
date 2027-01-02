@@ -210,7 +210,7 @@ export class Pile {
     this.putBack([tile])
     return tile
   }
-  private putBack(tiles: readonly Tile[]): void {
+  putBack(tiles: readonly Tile[]): void {
     this.leave(tiles)
     for (const t of tiles) this.lay(t.id)
     if (this.isHigh) this.freeStuck()
@@ -221,6 +221,45 @@ export class Pile {
     const back = [...this.taken].reverse().sort((a, b) => alike(a) - alike(b)).slice(0, count)
     this.putBack(back)
     return back
+  }
+  /** Try the usual return first, then the other triples. Never change the live board while offering a rescue. */
+  rescuePlan(): { back: Tile[]; picks: number[] } | null {
+    if (!this.full) return null
+    const saved = this.snapshot()
+    const first = Pile.restore(saved)
+    const preferred = first.makeRoom(SET).map((t) => this.tiles[t.id]!)
+    const path = first.pathToSet()
+    if (path) return { back: preferred, picks: path }
+    const order = [...preferred, ...this.taken.filter((t) => !preferred.includes(t))]
+    for (let i = 0; i < order.length - 2; i++) {
+      for (let j = i + 1; j < order.length - 1; j++) {
+        for (let k = Math.max(j + 1, SET); k < order.length; k++) {
+          const back = [order[i]!, order[j]!, order[k]!]
+          const test = Pile.restore(saved)
+          test.putBack(back.map((t) => test.tiles[t.id]!))
+          const picks = test.pathToSet()
+          if (picks) return { back, picks }
+        }
+      }
+    }
+    return null
+  }
+  private pathToSet(): number[] | null {
+    const held = countKinds(this.shelf)
+    const free = this.free()
+    const match = free.find((t) => held.get(t.kind) === SET - 1)
+    if (match) return [match.id]
+    if (this.places - this.shelf.length <= 1) return null
+    const saved = this.snapshot()
+    // Only the wrapping changes on a pick. Reuse the board geometry across branches.
+    layouts.set(saved.tiles, this.layout)
+    for (const tile of free) {
+      const next = Pile.restore(saved)
+      next.pick(next.tiles[tile.id]!)
+      const picks = next.pathToSet()
+      if (picks) return [tile.id, ...picks]
+    }
+    return null
   }
   /** Finishes the set that is closest to ready, also from under other tiles. */
   magnet(): { taken: Tile[]; loosened: Tile[] } {

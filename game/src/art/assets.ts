@@ -102,11 +102,52 @@ export function frameOf(name: string): readonly [number, number, number, number]
 }
 export const hasFrame = (name: string): boolean => name in FRAMES || isVoyage(name)
 
+/** WebView can evict the full sheet and decode it again when a helper becomes disabled.
+ * Keep the five frequently repainted controls as individual pictures for this session. */
+export async function prepareControls(): Promise<void> {
+  const sheet = await loadUnpacked(artUrl('ui/treasure.webp'))
+  try {
+    const side = sheet.width / 4
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = Math.ceil(side)
+    const pen = canvas.getContext('2d')
+    if (!pen) return
+    for (const [name, column, row] of [
+      ['undo', 0, 0], ['magnet', 1, 0], ['shuffle', 2, 0], ['closed', 1, 1], ['open', 0, 1],
+    ] as const) {
+      pen.clearRect(0, 0, canvas.width, canvas.height)
+      pen.drawImage(sheet, column * side, row * side, side, side, 0, 0, canvas.width, canvas.height)
+      canvas.toBlob(copy => {
+        if (!copy) return
+        const key = `control:${name}`
+        held.set(key, copy)
+        document.documentElement.style.setProperty(`--${name}-art`, `url("${heldUrl(key)}") center / 100% 100%`)
+      })
+    }
+  } finally { sheet.close() }
+}
+
+/** A tiny HUD icon can otherwise make WebView decode a whole sheet mid-pick.
+ * Use the island's decoded pixels once. The normal sheet works until the crop is ready. */
+export function cacheFrame(sheet: ImageBitmap, name: string): void {
+  const [x, y, w, h] = frameOf(name)
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  const pen = canvas.getContext('2d')
+  if (!pen) return
+  pen.drawImage(sheet, x, y, w, h, 0, 0, w, h)
+  canvas.toBlob(copy => { if (copy) held.set(`frame:${name}`, copy) })
+}
+
 /** Inline style that shows one atlas frame inside a square box. */
 export function atlasStyle(name: string, box: number): string {
   const [x, y, w, h] = frameOf(name)
   const voyage = isVoyage(name)
   const [pageW, pageH] = voyage ? [1254, 1254] as const : atlas.size as [number, number]
   const s = Math.min(box / w, box / h)
-  return `width:${w * s}px;height:${h * s}px;background:var(${voyage ? '--voyage' : '--atlas'}) ${-x * s}px ${-y * s}px/${pageW * s}px ${pageH * s}px no-repeat`
+  const size = `width:${w * s}px;height:${h * s}px`
+  const frame = heldUrl(`frame:${name}`)
+  if (frame) return `${size};background:url("${frame}") center/100% 100% no-repeat`
+  return `${size};background:var(${voyage ? '--voyage' : '--atlas'}) ${-x * s}px ${-y * s}px/${pageW * s}px ${pageH * s}px no-repeat`
 }
