@@ -44,34 +44,40 @@ test('all three rescue choices fit above the shelf when the board rotates', asyn
   }
 })
 
-for (const [what, zoomed, largeText] of [['normal', false, false], ['larger', false, true], ['doubled', true, false]] as const) {
-  test(`no rescue choice is cut off between the safe edges of Android with ${what} text`, async ({ page }) => {
-    await page.emulateMedia({ reducedMotion: 'reduce' })
-    await connect(page)
-    const { progress, last } = almostLost(11, { coins: 200 })
-    progress.settings.largeText = largeText
-    await openLevel(page, progress)
-    if (zoomed) await page.addStyleTag({ content: ':root { -webkit-text-size-adjust: 200% !important; }' })
-    await tapTile(page, last)
-    const card = page.locator('.end-card')
-    for (const [width, height, edges] of [[384, 785, '--safe-t: 23px; --safe-b: 48px'], [713, 320, '--safe-t: 24px; --safe-l: 23px; --safe-r: 48px'], [320, 713, '--safe-t: 35px; --safe-b: 48px'], [320, 568, '--safe-t: 35px; --safe-b: 48px']] as const) {
-      await page.addStyleTag({ content: `:root { --safe-t: 0px; --safe-r: 0px; --safe-b: 0px; --safe-l: 0px; ${edges}; }` })
-      await page.setViewportSize({ width, height })
-      // The ad can go and come back while the card is open.
-      for (const [ready, choices] of [[true, 3], [false, 2], [true, 3]] as const) {
-        await send(page, { status: 'free', ready })
-        await expect(card.getByRole('button')).toHaveCount(choices)
-        await expect.poll(() => card.evaluate((e) => e.scrollHeight - e.clientHeight), `${width}x${height}, ${choices} choices`).toBeLessThanOrEqual(1)
-        for (const button of await card.getByRole('button').all()) await expect(button).toBeInViewport({ ratio: 1 })
-        // The heading stays on the paper, below its edge.
-        expect(await card.evaluate((e) => {
-          const words = document.createRange(); words.selectNodeContents(e.querySelector('h2')!)
-          return words.getBoundingClientRect().top - e.getBoundingClientRect().top - parseFloat(getComputedStyle(e, '::before').top)
-        })).toBeGreaterThan(5)
+test.describe('on a phone', () => {
+  test.use({ isMobile: true, hasTouch: true })
+
+  for (const [what, zoomed, largeText] of [['normal', false, false], ['larger', false, true], ['doubled', true, false]] as const) {
+    test(`no rescue choice is cut off between the safe edges of Android with ${what} text`, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      await connect(page)
+      const { progress, last } = almostLost(11, { coins: 200 })
+      progress.settings.largeText = largeText
+      await openLevel(page, progress)
+      if (zoomed) await page.addStyleTag({ content: ':root { -webkit-text-size-adjust: 200% !important; }' })
+      await tapTile(page, last)
+      const card = page.locator('.end-card')
+      // Only a mobile browser follows the text zoom of the system.
+      await expect(page.locator('html')).toHaveCSS('font-size', { normal: '16px', larger: '19px', doubled: '32px' }[what])
+      for (const [width, height, edges] of [[384, 785, '--safe-t: 23px; --safe-b: 48px'], [713, 320, '--safe-t: 24px; --safe-l: 23px; --safe-r: 48px'], [320, 713, '--safe-t: 35px; --safe-b: 48px'], [320, 568, '--safe-t: 35px; --safe-b: 48px']] as const) {
+        await page.addStyleTag({ content: `:root { --safe-t: 0px; --safe-r: 0px; --safe-b: 0px; --safe-l: 0px; ${edges}; }` })
+        await page.setViewportSize({ width, height })
+        // The ad can go and come back while the card is open.
+        for (const [ready, choices] of [[true, 3], [false, 2], [true, 3]] as const) {
+          await send(page, { status: 'free', ready })
+          await expect(card.getByRole('button')).toHaveCount(choices)
+          await expect.poll(() => card.evaluate((e) => e.scrollHeight - e.clientHeight), `${width}x${height}, ${choices} choices`).toBeLessThanOrEqual(1)
+          for (const button of await card.getByRole('button').all()) await expect(button).toBeInViewport({ ratio: 1 })
+          // The heading stays on the paper, below its edge.
+          expect(await card.evaluate((e) => {
+            const words = document.createRange(); words.selectNodeContents(e.querySelector('h2')!)
+            return words.getBoundingClientRect().top - e.getBoundingClientRect().top - parseFloat(getComputedStyle(e, '::before').top)
+          })).toBeGreaterThan(5)
+        }
       }
-    }
-  })
-}
+    })
+  }
+})
 
 test('level 10 keeps its free rescue', async ({ page }) => {
   await connect(page)
@@ -470,6 +476,29 @@ test.describe('the rehearsal of effects', () => {
     await page.reload()
     await expect(page.locator('#loading')).toHaveCount(0)
     expect(await stages(page)).toEqual([])
+  })
+
+  test('an effect is shown with its picture, however late that comes', async ({ page }) => {
+    await page.addInitScript(() => {
+      new MutationObserver((changes) => {
+        for (const node of changes.flatMap((change) => [...change.addedNodes])) if (node instanceof HTMLElement && node.classList.contains('rehearsal-stage')) {
+          const empty = [...node.querySelectorAll('img')].filter((image) => !image.naturalWidth).length
+          sessionStorage.setItem('empty', String(Number(sessionStorage.getItem('empty') ?? 0) + empty))
+        }
+      }).observe(document, { childList: true, subtree: true })
+    })
+    await page.route('**/art/ui/coin*', async (route) => { await new Promise((done) => setTimeout(done, 1500)); await route.continue() })
+    await open(page)
+    expect(await page.evaluate(() => sessionStorage.getItem('empty'))).toBe('0')
+  })
+
+  test('the loading sign stays while the last effect of the level is still being shown', async ({ page }) => {
+    await page.addInitScript((key) => localStorage.setItem(key, JSON.stringify({ setup: navigator.userAgent, done: ['marks', 'tiles', 'wished', 'chips', 'speech', 'win', 'win:sky'] })), KEPT)
+    await watchStages(page)
+    // The only effect that is left waits for its picture when the rest of the game is ready.
+    await page.route('**/art/ui/coin*', async (route) => { await new Promise((done) => setTimeout(done, 3000)); await route.continue() })
+    await open(page)
+    expect(await stages(page)).toEqual(['loading'])
   })
 
   test('a start that is cut short is made good on the next one', async ({ page }) => {

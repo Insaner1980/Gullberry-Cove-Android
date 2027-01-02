@@ -221,12 +221,29 @@ const ON_PHONE: typeof LOOKS = [...LOOKS.filter(({ name }) => !['first level', '
   await expect(p.locator('.level > .wish-chip')).toBeInViewport({ ratio: 1 })
   await expect(p.locator('.combo')).toBeInViewport({ ratio: 1 })
 } }]
+/** The bridge, the edges and the text zoom of Android in a mobile browser. */
+const asPhone = (edges: string, zoom: number) => (page: Page): Promise<unknown> => page.addInitScript((css) => {
+  window.Cove = { postMessage() {} }
+  document.addEventListener('DOMContentLoaded', () => document.head.append(Object.assign(document.createElement('style'), { textContent: css })))
+}, `:root:root { ${edges}; ${zoom === 100 ? '' : `-webkit-text-size-adjust: ${zoom}% !important`} }`)
 for (const [width, height, edges] of PHONES) for (const [what, zoomed, largeText] of [['normal', false, false], ['larger', false, true], ['doubled', true, false], ['larger and doubled', true, true]] as const) {
   test(`${width}x${height}: everything fits between the safe edges of Android with ${what} text`, async ({ browser, baseURL }) => {
-    const before = (page: Page) => page.addInitScript((css) => {
-      window.Cove = { postMessage() {} }
-      document.addEventListener('DOMContentLoaded', () => document.head.append(Object.assign(document.createElement('style'), { textContent: css })))
-    }, `:root:root { ${edges}; ${zoomed ? '-webkit-text-size-adjust: 200% !important' : ''} }`)
-    expect(await problemsOf(browser, { looks: ON_PHONE, largeText, before, context: { baseURL: baseURL!, viewport: { width, height }, hasTouch: true, isMobile: true } })).toEqual([])
+    expect(await problemsOf(browser, { looks: ON_PHONE, largeText, before: asPhone(edges, zoomed ? 200 : 100), context: { baseURL: baseURL!, viewport: { width, height }, hasTouch: true, isMobile: true } })).toEqual([])
+  })
+}
+
+for (const [width, height, half, edges] of [[384, 415, 'upper', '--safe-t: 23px'], [384, 415, 'lower', '--safe-b: 48px'], [320, 400, 'lower', '--safe-b: 24px']] as const) {
+  test(`${width}x${height}: the ${half} half of a split screen keeps the island menu in sight with every text size`, async ({ browser, baseURL }) => {
+    const sizes = { plain: [] as number[], large: [] as number[] }
+    for (const zoom of [100, 130, 150, 200]) for (const largeText of [false, true]) {
+      const looks: typeof LOOKS = [{ name: 'news at home', save: plain.progress, run: async (p) => {
+        await expect(p.locator('.home-pip.speaking')).toContainText('order is ready')
+        for (const button of await p.locator('.home-actions button').all()) await expect(button).toBeInViewport({ ratio: 1 })
+        sizes[largeText ? 'large' : 'plain'].push(await p.locator('.home .chart-button').evaluate((e) => parseFloat(getComputedStyle(e).fontSize)))
+      } }]
+      expect(await problemsOf(browser, { looks, largeText, before: asPhone(edges, zoom), context: { baseURL: baseURL!, viewport: { width, height }, hasTouch: true, isMobile: true } }), `${zoom}%, larger text ${largeText}`).toEqual([])
+    }
+    // Larger text must never make the words smaller.
+    sizes.large.forEach((size, i) => { expect(size).toBeGreaterThanOrEqual(sizes.plain[i]! - 0.1) })
   })
 }

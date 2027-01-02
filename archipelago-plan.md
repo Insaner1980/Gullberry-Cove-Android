@@ -176,7 +176,7 @@ All starts must coincide with the first level of a ten-level chapter. Existing p
 
 ### Upgrade from the current save
 
-The current [progress schema](game/src/save/progress.ts) is version 9. The next implementation should use the next available version, expected to be 10, and retain the same WebView origin and storage key. The following is the proposed migration policy.
+The current [progress schema](game/src/save/progress.ts) is version 10, which added `pinewoodStart`. A further change to the schema should use version 11 and retain the same WebView origin and storage key. Saves from version 9 follow this migration policy.
 
 | Save found on first upgrade | Result |
 |---|---|

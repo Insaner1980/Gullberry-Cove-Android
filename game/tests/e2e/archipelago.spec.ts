@@ -1,7 +1,22 @@
 import { resolve, sep } from 'node:path'
 import { awards } from '../../src/save/records.ts'
-import { almostWon, at, enter, expect, freeTiles, loaded, open, openLevel, playLevel, press, ready, saved, stocked, tapIsland, tapTile, test, toNext } from './driver.ts'
+import { almostWon, at, enter, expect, freeTiles, goOn, loaded, open, openLevel, playLevel, press, ready, saved, stocked, tapIsland, tapTile, test, toNext } from './driver.ts'
 import { SHOP } from '../../src/content/seasons.ts'
+
+test('the second island is fetched one level before the crossing, also in a session that began earlier', async ({ page }) => {
+  const fetched: string[] = []
+  page.on('request', (request) => { if (request.url().endsWith('/art/pinewood/summer.webp')) fetched.push(request.url()) })
+  const { progress, last } = almostWon(99)
+  progress.settings.tips = false
+  progress.settings.reduceMotion = 'on'
+  await openLevel(page, progress)
+  await stocked(page)
+  expect(fetched).toEqual([])
+  await tapTile(page, last)
+  await goOn(page)
+  await expect(page.locator('.level-title')).toContainText('Level 100')
+  await expect.poll(() => fetched.length).toBe(1)
+})
 
 test('the ferry keeps one present, both choices and a suspended board across a Cove visit', async ({ page }) => {
   test.setTimeout(180000)

@@ -15,7 +15,7 @@ import { coin, presentSteps, wideButton } from './parts.ts'
 async function onStage(parts: readonly HTMLElement[], ...acts: readonly (() => void)[]): Promise<void> {
   const stage = h('div', { class: 'rehearsal-stage', 'aria-hidden': 'true', inert: true }, ...parts)
   stage.style.setProperty('--tile', `${SIDE}px`)
-  await inTime(Promise.all([...stage.querySelectorAll('img')].map((image) => image.decode().catch(() => undefined))))
+  await inTime(Promise.all([...stage.querySelectorAll('img')].map((image) => arrived(image))))
   document.body.append(stage)
   try {
     for (const act of acts) {
@@ -25,6 +25,11 @@ async function onStage(parts: readonly HTMLElement[], ...acts: readonly (() => v
     // The next frame begins when the last one has been handed over.
     await nextFrame()
   } finally { stage.remove() }
+}
+/** A picture that is still on its way has no address yet, and its effect must not pass for a shown one. */
+async function arrived(image: HTMLImageElement): Promise<void> {
+  if (!image.src) await new Promise((come) => { image.addEventListener('load', come, { once: true }) })
+  await image.decode()
 }
 /** A picture that never arrives must not keep the game closed. The next start then tries again. */
 const inTime = <T>(pictures: Promise<T>): Promise<T> => Promise.race([pictures, new Promise<never>((_, fail) => setTimeout(() => fail(new Error('The pictures are late')), LATE))])
@@ -129,12 +134,14 @@ export function createRehearsal(storage: KeyValueStore) {
   } catch { /* Without storage every start rehearses. */ }
   const left = new Set(PARTS.filter((part) => !safe.has(part.name)))
   let line: Promise<unknown> = Promise.resolve()
+  let current: Part | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
 
   /** One at a time. A part that fails is tried again on the next start. */
   const perform = (part: Part, scene?: Scene): Promise<unknown> => line = line.then(async () => {
     if (!left.delete(part)) return
-    try { await part.rehearse(scene!) } catch { return }
+    current = part
+    try { await part.rehearse(scene!) } catch { return } finally { current = undefined }
     setTimeout(() => {
       safe.add(part.name)
       try { storage.set(REHEARSED_KEY, JSON.stringify({ setup, done: [...safe] })) } catch { /* The next start rehearses again. */ }
@@ -144,8 +151,11 @@ export function createRehearsal(storage: KeyValueStore) {
   return {
     /** The effects of the board need no island, so they can begin while it loads. */
     begin: (level: number): void => { for (const part of upTo(level)) if (!part.island) void perform(part) },
-    /** Everything that the level can show. */
-    ready: (level: number, scene: Scene): Promise<unknown> => Promise.all(upTo(level).map((part) => perform(part, scene))),
+    /** Everything that the level can show, also what is being shown at the moment. */
+    ready: (level: number, scene: Scene): Promise<unknown> => {
+      const running = current && current.from <= level ? line : undefined
+      return Promise.all([running, ...upTo(level).map((part) => perform(part, scene))])
+    },
     /** Goes on with what comes in the next levels, one part at a time, while the player rests. */
     ahead(scene: Scene, level: () => number, free: () => boolean): void {
       const rest = (): void => {

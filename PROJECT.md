@@ -328,7 +328,7 @@ The activity handles orientation, screen dimensions, keyboard visibility, UI mod
 
 | Location or key | Contents and lifetime |
 | --- | --- |
-| `finnvek.gullberryCove.save.v2` | Primary JSON progress. The suffix is part of the key. The internal schema is version 9. |
+| `finnvek.gullberryCove.save.v2` | Primary JSON progress. The suffix is part of the key. The internal schema is version 10. |
 | `finnvek.gullberryCove.save.v2.backup` | Recovery copy on the same origin and device |
 | `finnvek.gullberryCove.save.v2.pending` | Closing-page snapshot when a write may still be queued |
 | `finnvek.patchworkIsland.save.v2` and its `.backup` | Legacy pre-rename save sources |

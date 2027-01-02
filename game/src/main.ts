@@ -253,12 +253,20 @@ async function boot(): Promise<void> {
   }
   /** Fetches the rest of the pictures one by one, those needed first at the front. It starts when the player can play, so it delays nothing. */
   let stocking = false
+  let stockingPinewood = false
   async function stockUp(): Promise<void> {
-    if (stocking) return
+    // The second island comes one level before the crossing, which can be long after everything else.
+    const pinewood = !stockingPinewood && progress.level >= progress.pinewoodStart - 1 ? [PINEWOOD.summer, PINEWOOD.grey, PINEWOOD.life, PINEWOOD.dye, PINEWOOD.ferry, PINEWOOD.rotor] : []
+    if (pinewood.length) stockingPinewood = true
+    if (stocking) return fetchAll(pinewood)
     stocking = true
     const sprites = persist(() => scene.loadSprites())
-    const remaining = new Set([...ISLES.map((i) => `./art/${i.id}.webp`), ...Object.values(UI_URL), ...PEOPLE.map((p) => portraitUrl(p.id)), ...FINDS.map((id) => findUrl(id)), COVE.summer, COVE.dye, COVE.life, COVE.rotor, ...(progress.level >= progress.pinewoodStart - 1 ?
-      [PINEWOOD.summer, PINEWOOD.grey, PINEWOOD.life, PINEWOOD.dye, PINEWOOD.ferry, PINEWOOD.rotor] : []), ...FINDS.map((id) => findUrl(id, '-after'))])
+    await fetchAll([...ISLES.map((i) => `./art/${i.id}.webp`), ...Object.values(UI_URL), ...PEOPLE.map((p) => portraitUrl(p.id)), ...FINDS.map((id) => findUrl(id)), COVE.summer, COVE.dye, COVE.life, COVE.rotor, ...pinewood, ...FINDS.map((id) => findUrl(id, '-after'))])
+    await sprites
+    performance.mark('pictures-ready')
+  }
+  async function fetchAll(urls: readonly string[]): Promise<void> {
+    const remaining = new Set(urls)
     // Finish each pass before retrying only the pictures that failed.
     await persist(async () => {
       let failure: unknown
@@ -267,8 +275,6 @@ async function boot(): Promise<void> {
       }
       if (remaining.size) throw failure
     })
-    await sprites
-    performance.mark('pictures-ready')
   }
 
   let turn = 0
