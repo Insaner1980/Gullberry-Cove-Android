@@ -1,4 +1,4 @@
-import { almostLost, at, blankPictures, enter, expect, freeTiles, goOn, open, openLevel, playLevel, press, ready, saved, stocked, tapTile, test } from './driver.ts'
+import { almostLost, at, blankPictures, enter, expect, fiveSets, freeTiles, goOn, open, openLevel, playLevel, press, ready, saved, stocked, tapTile, test } from './driver.ts'
 import { FINDS } from '../../src/puzzle/levels.ts'
 import { BACKUP_KEY, SAVE_KEY } from '../../src/save/store.ts'
 
@@ -447,7 +447,8 @@ test.describe('when the connection breaks', () => {
     await page.route('**/art/rose.webp', () => { /* Pending until the page closes. */ })
     let attempts = 0
     await page.route('**/art/finds/spade.webp', (route) => ++attempts <= 2 ? route.abort() : route.continue())
-    await open(page, './', at(4))
+    // The island gets the faces of the next pile ready. This saved pile has no spade.
+    await open(page, './', { ...at(4), game: fiveSets(4) })
     await press(page, 'Finds')
     await press(page, 'Next page')
     await expect.poll(() => attempts).toBe(1)
