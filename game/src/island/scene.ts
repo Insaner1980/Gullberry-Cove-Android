@@ -241,8 +241,13 @@ export class Scene {
     this.sparks = []
     Object.assign(this, { event, weather, blooms, hidden, looks, spreading: true, dirty: true })
   }
-  async loadSprites(): Promise<void> {
-    if (this.sprites) return
+  private sheets: Promise<void> | undefined
+  /** Whoever asks while the sheets are on their way waits for the same ones. */
+  loadSprites(): Promise<void> {
+    this.sheets ??= this.fetchSheets().catch((error: unknown) => { this.sheets = undefined; throw error })
+    return this.sheets
+  }
+  private async fetchSheets(): Promise<void> {
     // Let dialogs use each cached sheet as soon as it is ready, even if another one stalls.
     const sheet = async (url: string, property: string): Promise<ImageBitmap> => {
       const image = await loadUnpacked(url)
@@ -252,7 +257,6 @@ export class Scene {
     const sheets = await collect([
       sheet(ATLAS_URL, '--atlas'), sheet(VOYAGE_URL, '--voyage'), sheet(NEIGHBOURS_URL, '--neighbours'),
     ], (image) => image.close())
-    if (this.sprites) { sheets.forEach((image) => image.close()); return }
     this.sprites = sheets[0]!
     this.voyage = sheets[1]!
     this.neighbours = sheets[2]!

@@ -389,7 +389,17 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
     overlay.replaceChildren()
   }
 
-  async function fetchFace(name: string, url: string): Promise<void> {
+  /** Faces on their way. The island asks for them first, and the player may open the board meanwhile. */
+  const coming = new Map<string, Promise<void>>()
+  function fetchFace(name: string, url: string): Promise<void> {
+    let face = coming.get(name)
+    if (!face) {
+      face = unpackFace(name, url).finally(() => coming.delete(name))
+      coming.set(name, face)
+    }
+    return face
+  }
+  async function unpackFace(name: string, url: string): Promise<void> {
     // Only the shaded layer needs a small decoded copy. Buttons keep the original art.
     const small = name !== GIFT && !name.startsWith('wrap:') && typeof createImageBitmap === 'function'
     // Decode from the cached file. Resizing an image element can block the UI during onload.

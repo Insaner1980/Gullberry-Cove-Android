@@ -61,6 +61,16 @@ export async function onScreen(picture: HTMLImageElement): Promise<void> {
   await nextFrame()
 }
 
+/** How long the player must have left the screen alone, in milliseconds, before work that could hold it up. */
+export const REST = 1500
+export const rest = (): Promise<void> => new Promise((done) => {
+  const touches = ['pointerdown', 'pointerup', 'keydown'] as const
+  const finish = (): void => { for (const touch of touches) removeEventListener(touch, again, { capture: true }); done() }
+  let timer = setTimeout(finish, REST)
+  const again = (): void => { clearTimeout(timer); timer = setTimeout(finish, REST) }
+  for (const touch of touches) addEventListener(touch, again, { capture: true, passive: true })
+})
+
 let keysUsed = false
 addEventListener('keydown', () => { keysUsed = true }, { capture: true })
 addEventListener('pointerdown', () => { keysUsed = false }, { capture: true })

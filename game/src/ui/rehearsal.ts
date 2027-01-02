@@ -4,7 +4,7 @@ import type { KeyValueStore } from '../platform/platform.ts'
 import { CHAPTER, GILDED_EVERY, planFor } from '../puzzle/levels.ts'
 import { Pile, type Tile, type Wrap } from '../puzzle/rules.ts'
 import { Covered, LARGE, TILE_BASE } from './covered.ts'
-import { h, nextFrame, picture } from './dom.ts'
+import { h, nextFrame, picture, REST } from './dom.ts'
 import { coin, presentSteps, wideButton } from './parts.ts'
 
 /** The first time a phone meets a new kind of shadow, gradient or blend, its graphics driver builds a program
@@ -118,8 +118,7 @@ const PARTS: readonly Part[] = ([
 const REHEARSED_KEY = 'finnvek.gullberryCove.rehearsed.v2'
 /** The driver writes new programs to the memory of the phone within four seconds. Only then are they safe. */
 const KEPT = 5000
-/** How long the player must have left the screen alone, in milliseconds, and how many levels ahead is soon enough. */
-const REST = 1500
+/** How many levels ahead is soon enough. */
 const AHEAD = 4
 
 /** A new browser or system version may drop the programs, and both are named in the user agent. Effects also work

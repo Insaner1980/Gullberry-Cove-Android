@@ -4,6 +4,7 @@ import { Sound } from './audio/audio.ts'
 import { PEOPLE } from './content/people.ts'
 import { COVE, PINEWOOD, route, viewOf, type Island } from './content/archipelago.ts'
 import { animalsAt, inPort, ISLES, TREATS } from './content/seasons.ts'
+import { keepPaintings } from './island/dye.ts'
 import { Scene } from './island/scene.ts'
 import { FINDS, withWanted } from './puzzle/levels.ts'
 import { browserStore } from './platform/platform.ts'
@@ -13,7 +14,7 @@ import { challengeDay, finishDaily } from './save/records.ts'
 import { spotOf } from './save/places.ts'
 import { SAVE_KEY, Store } from './save/store.ts'
 import { settleWish, toldBy } from './save/wishes.ts'
-import { h } from './ui/dom.ts'
+import { h, rest } from './ui/dom.ts'
 import { openGuide } from './ui/handbook.ts'
 import { createHome } from './ui/home.ts'
 import { icon } from './ui/icons.ts'
@@ -97,7 +98,6 @@ async function boot(): Promise<void> {
   const life = h('canvas', { class: 'scene life', 'aria-hidden': 'true' })
   root.append(canvas, life)
   const scene = new Scene(canvas, life, calm)
-  void prepareControls().catch(() => { /* CSS uses the original sheet until a crop is ready. */ })
 
   const purse = h('span', { class: 'purse' })
   const mute = h('button', { type: 'button', class: 'round mute', onclick: () => {
@@ -205,11 +205,12 @@ async function boot(): Promise<void> {
   }
   /** Shows the island as it is before the level that comes next. */
   async function setIsland(island: Island, mine: number): Promise<void> {
-    if (progress.level > 1 || progress.treats.length > 0) await scene.loadSprites()
-    if (mine !== turn) return
+    const sprites = progress.level > 1 || progress.treats.length > 0 ? scene.loadSprites() : undefined
     const view = viewOf(progress, island)
-    if (scene.island === island || !root.dataset['island']) await scene.load(view)
+    if (scene.island === island || !root.dataset['island']) await Promise.all([scene.load(view), sprites])
     else {
+      await sprites
+      if (mine !== turn) return
       const stalled = sign('The ferry is waiting for the island picture.')
       stalled.append(wideButton('Go back', 'plain', () => void goHome(scene.island)))
       const timer = setTimeout(() => { if (mine === turn) root.append(stalled) }, 3000)
@@ -238,6 +239,13 @@ async function boot(): Promise<void> {
     return maker.get(level, ease, Math.max(0, losses - 1))
   }
 
+  /** Gets the pictures of the next board ready while the player looks at the island. `goOn` tries again what is missing. */
+  function warm(): void {
+    const { game, wish } = progress
+    const level = game ? Promise.resolve(game.pile) : nextLevel().then((next) => wish ? withWanted(next, wish.find) : next)
+    void level.then(play.fetchFaces).catch(() => undefined)
+  }
+
   const sign = (text: string): HTMLElement => h('p', { class: 'sign cream waiting', role: 'status', text })
   const waiting = sign('Waiting for pictures. Please check your connection.')
   /** The next level, which is ready as a rule. If not, a sign tells what the player waits for. */
@@ -264,6 +272,18 @@ async function boot(): Promise<void> {
     await fetchAll([...ISLES.map((i) => `./art/${i.id}.webp`), ...Object.values(UI_URL), ...PEOPLE.map((p) => portraitUrl(p.id)), ...FINDS.map((id) => findUrl(id)), COVE.summer, COVE.dye, COVE.life, COVE.rotor, ...pinewood, ...FINDS.map((id) => findUrl(id, '-after'))])
     await sprites
     performance.mark('pictures-ready')
+  }
+  /** Keeps the seasons of this chapter for the next start, while the player rests. */
+  let putting = false
+  async function putAway(): Promise<void> {
+    if (putting) return
+    putting = true
+    try {
+      do await rest(); while (suspended || scene.lively)
+      const { island, base, fresh } = route(progress)
+      if (scene.island === island) await keepPaintings(island, [base, fresh])
+      performance.mark('paintings-kept')
+    } finally { putting = false }
   }
   async function fetchAll(urls: readonly string[]): Promise<void> {
     const remaining = new Set(urls)
@@ -330,7 +350,7 @@ async function boot(): Promise<void> {
     dealt = play.start(level, saved, daily)
     void dealt.then(() => {
       if (mine !== turn) return
-      void stockUp()
+      void stockUp().then(putAway)
       if (daily) return
       void maker.get(progress.level + 1, adjust(progress.ease, saved?.helped ? 'helped' : 'clean'), 0, true)
       if (progress.losses > 0) void maker.get(progress.level, adjust(progress.ease, 'lost'), progress.losses, true)
@@ -393,7 +413,8 @@ async function boot(): Promise<void> {
     }
     if (!ending.childElementCount) home.tips()
     setTimeout(() => { if (mine === turn && !root.querySelector('.home-pip.speaking')) touch.hint() }, 1700)
-    void stockUp()
+    warm()
+    void stockUp().then(putAway)
   }
   /** The first new try is the same pile. After that the piles get easier. */
   function again(daily: boolean): void {
@@ -429,9 +450,8 @@ async function boot(): Promise<void> {
   // A new player starts at once. Others come home to their island.
   if (progress.level === 1 && !progress.daily.game) await goOn()
   else {
-    // Warm the saved pile while the island opens. goOn retries any missing pictures.
-    if (progress.game) void play.fetchFaces(progress.game.pile).catch(() => {})
-    else void nextLevel()
+    // A new level can take seconds to make, so that begins while the island opens.
+    if (!progress.game) void nextLevel()
     await goHome()
     // A short remaining pile may finish before a single worker can score the next deal.
     if (progress.game && progress.game.pile.lying.length <= 12) {
@@ -452,6 +472,7 @@ async function boot(): Promise<void> {
   rehearsal.ahead(scene, () => progress.level, () => !suspended && !scene.lively)
   loop(performance.now())
   document.getElementById('loading')?.remove()
+  void prepareControls().catch(() => { /* CSS uses the original sheet until a crop is ready. */ })
   if (store.notice === 'volatile') note(...NOT_SAVED)
   else if (store.notice === 'restored') note('Your island was restored', 'The latest save was damaged, so an earlier one is in use.')
   else if (store.notice === 'future') note('Saved by a newer version', 'Your island is safe. This visit will not be saved over it.')

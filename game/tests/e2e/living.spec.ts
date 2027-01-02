@@ -74,6 +74,65 @@ test('the sea moves, and stands still with reduced motion', async ({ page, brows
   expect((await sea(page)).equals(still)).toBe(true)
 })
 
+/** Winter under the northern lights: both looks of this level are seasons, so both are painted from summer. */
+const TWO_SEASONS = 35
+const kept = (page: Page): Promise<unknown> => page.waitForFunction(() => performance.getEntriesByName('paintings-kept').length > 0)
+/** Opens the page without chance and movement, and counts the painters: one shows the island, a second one makes seasons. */
+async function openStill(page: Page): Promise<void> {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.addInitScript(() => {
+    let seed = 1
+    Math.random = () => { seed = seed * 16807 % 2147483647; return seed / 2147483647 }
+    const real = HTMLCanvasElement.prototype.getContext as (this: HTMLCanvasElement, ...rest: unknown[]) => unknown
+    const count = { painters: 0 }
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, ...rest: unknown[]) {
+      if (rest[0] === 'webgl2') count.painters++
+      return real.apply(this, rest)
+    } as typeof HTMLCanvasElement.prototype.getContext
+    Object.assign(window, { count })
+  })
+  await open(page, './', at(TWO_SEASONS))
+}
+const painters = (page: Page): Promise<number> => page.evaluate(() => (window as unknown as { count: { painters: number } }).count.painters)
+
+test('finished seasons are kept for the next start and look exactly the same', async ({ page }) => {
+  await openStill(page)
+  const before = await painting(page, 60, 160, 1100, 400)
+  expect(await colours(page, before)).toBeGreaterThan(RICH)
+  expect(await painters(page)).toBe(2)
+  await kept(page)
+  await page.reload()
+  await loaded(page)
+  expect((await painting(page, 60, 160, 1100, 400)).equals(before)).toBe(true)
+  expect(await painters(page)).toBe(1)
+})
+
+test('damaged and outdated paintings are made again', async ({ page }) => {
+  await openStill(page)
+  const before = await painting(page, 60, 160, 1100, 400)
+  await kept(page)
+  await page.evaluate(async () => {
+    const [name] = await caches.keys()
+    const shelf = await caches.open(name!)
+    for (const { url } of await shelf.keys()) await shelf.put(url, new Response('no picture'))
+    await shelf.put('./kept/cove-spring', new Response('another chapter'))
+    await caches.open('finnvek.gullberryCove.paintings.old')
+    await caches.open('something else')
+  })
+  await page.reload()
+  await loaded(page)
+  expect((await painting(page, 60, 160, 1100, 400)).equals(before)).toBe(true)
+  await kept(page)
+  const left = await page.evaluate(async () => {
+    const names = await caches.keys(), shelf = await caches.open(names.find((name) => name.includes('paintings'))!)
+    const found = await shelf.matchAll()
+    return { names: names.length, sizes: await Promise.all(found.map(async (r) => (await r.blob()).size)) }
+  })
+  expect(left.names).toBe(2)
+  expect(left.sizes).toHaveLength(2)
+  for (const size of left.sizes) expect(size).toBeGreaterThan(100_000)
+})
+
 for (const level of [39, 61]) {
   test(`the café paint stays in shadow at night on level ${level}`, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 })

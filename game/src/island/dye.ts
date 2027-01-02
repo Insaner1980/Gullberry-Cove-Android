@@ -5,6 +5,7 @@ import { type Look } from '../content/seasons.ts'
 import { seeded } from '../puzzle/rules.ts'
 import type { Window } from './camera.ts'
 import { finishPainting, newTexture, useProgram } from './gl.ts'
+import { keep, recall } from './kept.ts'
 
 type Season = Exclude<Look, 'grey' | 'summer'>
 const SEASONS: readonly Season[] = ['autumn', 'winter', 'spring', 'night', 'heather', 'sunset', 'aurora', 'mist']
@@ -202,6 +203,7 @@ class Dyer {
     }
     const source = this.source
     const painted: ImageBitmap[] = []
+    const loading = document.getElementById('loading') !== null
     try {
       gl.uniform1i(gl.getUniformLocation(this.program, 'season'), SEASONS.indexOf(season))
       for (const part of parts) {
@@ -213,19 +215,20 @@ class Dyer {
         const whole = width === source.width && height === source.height
         if (whole) {
           // Give the visible scene GPU time between strips without changing image coordinates.
+          // Behind the loading sign nothing else has to be drawn.
           const strip = Math.ceil(height / 4)
           gl.enable(gl.SCISSOR_TEST)
           try {
             for (let y = 0; y < height; y += strip) {
               gl.scissor(0, y, width, Math.min(strip, height - y))
               gl.drawArrays(gl.TRIANGLES, 0, 3)
-              await finishPainting(gl)
+              if (!loading) await finishPainting(gl)
             }
           } finally { gl.disable(gl.SCISSOR_TEST) }
         } else gl.drawArrays(gl.TRIANGLES, 0, 3)
         painted.push(await createImageBitmap(canvas))
         // Shrinking a full-size canvas immediately would block the UI on the GPU.
-        if (whole) await finishPainting(gl)
+        if (whole && !loading) await finishPainting(gl)
       }
       if (gl.isContextLost()) throw new Error('The graphics were taken away')
       return painted
@@ -302,12 +305,23 @@ export async function partsOf(look: Look, parts: readonly Window[], island: Isla
     if (parts === WHOLE) return [painting]
     try { return await cut(painting, parts.map((p) => inDots(p, painting))) } finally { painting.close() }
   }
+  if (parts === WHOLE) {
+    const kept = await recall(island, look)
+    if (kept) return [kept]
+  }
   const painted = queue.then(() => paintSeason(island, look, parts))
   queue = painted.catch(() => undefined)
   return painted
 }
 const WHOLE: readonly Window[] = [{ x: 0, y: 0, width: 1, height: 1 }]
 export const paintingOf = async (look: Look, island: Island): Promise<ImageBitmap> => (await partsOf(look, WHOLE, island))[0]!
+
+/** Puts the seasons of this chapter away for the next start. The simple colours are not worth it, and must not stay when the better ones work again. */
+export async function keepPaintings(island: Island, looks: readonly Look[]): Promise<void> {
+  if (plain) return
+  await keep(island, looks.filter((look) => look !== 'grey' && look !== 'summer'), (look) =>
+    preview?.look === look && preview.island === island ? createImageBitmap(preview.picture) : paintingOf(look, island))
+}
 
 /** Makes what is wanted and not there yet, and lets go of what is not wanted any more. */
 export async function renew<K, T>(have: Map<K, T>, wanted: readonly K[], make: (key: K) => Promise<T>, drop: (thing: T) => void, current?: () => boolean): Promise<void> {
