@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { carefulPlay } from '../../src/puzzle/bot.ts'
+import { carefulPlay, lossMove, studyDeal } from '../../src/puzzle/bot.ts'
 import { alike, CHAPTER, FINDS, findsAt, hintAfter, makeLevel, newFind, PLACES, planFor, search, target, withWanted } from '../../src/puzzle/levels.ts'
 import { Pile, seeded, SET, SHELF, type Tile } from '../../src/puzzle/rules.ts'
 import { coinsIn, dayPresent, levelPresent } from '../../src/save/presents.ts'
 import { adjust, clean, freshProgress, rescuePrice } from '../../src/save/progress.ts'
 import { onLand } from '../../src/content/island.ts'
 import { PEOPLE } from '../../src/content/people.ts'
-import { CHOICE_FROM, finishPlace, placeChoices } from '../../src/save/places.ts'
+import { CHOICE_FROM, finishPlace, mayChoose, placeChoices } from '../../src/save/places.ts'
 import { nextWish, settleWish, WISHES_FROM, wishReward, wordsOf } from '../../src/save/wishes.ts'
 import { animalsAt, looksOf, TREATS } from '../../src/content/seasons.ts'
 
@@ -37,6 +37,29 @@ describe('three of a kind', () => {
     pile.makeRoom(SET)
     expect(pile.shelf).toHaveLength(SHELF - SET)
     expect(shelf(pile)).toContain('aa')
+  })
+  it('finds a different return if keeping both pairs would block the only match', () => {
+    const tiles = flat('aabbccdxabcddxx').map(t => ({ ...t, x: t.x + 4 }))
+    // Both c tiles and x cover the last a. Everything else is under that a.
+    for (const id of [4, 5, 7]) Object.assign(tiles[id]!, { x: id === 5 ? 2 : 0, y: id === 7 ? 2 : 0, z: 8 })
+    for (let id = 8; id < tiles.length; id++) Object.assign(tiles[id]!, { x: 1, y: 1, z: 15 - id })
+    const pile = new Pile({ tiles })
+    take(pile, 0, 1, 2, 3, 4, 5, 6)
+    const before = pile.snapshot()
+    const { back, picks } = pile.rescuePlan()!
+    expect(pile.snapshot()).toEqual(before)
+    expect(back).toHaveLength(3)
+    pile.putBack(back)
+    take(pile, ...picks)
+    expect(pile.setsLeft).toBe(4)
+    expect(pile.full).toBe(false)
+  })
+  it('offers no rescue when no three picks can form a set', () => {
+    const pile = new Pile({ tiles: flat('abcdefgabcdefgabcdefg').map((t) => ({ ...t, x: 0, z: 21 - t.id })) })
+    take(pile, 0, 1, 2, 3, 4, 5, 6)
+    const before = pile.snapshot()
+    expect(pile.rescuePlan()).toBeNull()
+    expect(pile.snapshot()).toEqual(before)
   })
   it('undoes the last tile, and the magnet finishes the nearest set', () => {
     const pile = new Pile({ tiles: flat('abaa') })
@@ -152,15 +175,23 @@ describe('endless levels', () => {
     const steps = search({ level: 120, ease: 0, deals: 0 })
     let step = steps.next()
     while (!step.done && step.value[0]!.first < 2000) {
-      step = steps.next(step.value.map(() => ({ tiles: flat('aaa'), wins: 2 })))
+      step = steps.next(step.value.map(() => ({ tiles: flat('aaa'), wins: 2, early: 0 })))
     }
-    expect(steps.next([5, 6, 6].map((wins) => ({ tiles: flat('aaa'), wins })))).toMatchObject({ done: true, value: { rate: 0.17 } })
+    expect(steps.next([5, 6, 6].map((wins) => ({ tiles: flat('aaa'), wins, early: 0 })))).toMatchObject({ done: true, value: { rate: 0.17 } })
   })
   it.each([1, 2, 5, 9, 10, 16, 26, 47, 100, 512])('level %i is complete and can be won', (n) => {
     const level = makeLevel(n)
     expect(uneven(level.tiles)).toEqual([])
     expect(level.tiles).toHaveLength(planFor(n).layers.reduce((a, b) => a + b, 0))
     expect(Array.from({ length: 60 }, (_, g) => carefulPlay(level, seeded(g + 1))).some(Boolean)).toBe(true)
+  })
+  it.each([16, 26, 36, 110, 120])('avoids repeated early losses in level %i', (n) => {
+    const level = makeLevel(n)
+    const study = studyDeal(level)
+    const moves = Array.from({ length: 100 }, (_, i) => lossMove(level, seeded(20001 + i), study))
+    expect(moves.filter((m) => m > 0 && m <= 10).length).toBeLessThanOrEqual(20)
+    expect(moves).toContain(0)
+    if (n === 26) expect(moves.filter((m) => !m).length).toBeGreaterThanOrEqual(50)
   })
   it('is always the same for the same level', () => { expect(makeLevel(23)).toEqual(makeLevel(23)) })
   it('gets harder evenly from ten levels to the next ten', () => {
@@ -252,6 +283,13 @@ describe('presents', () => {
 })
 
 describe('places', () => {
+  it('locks the destination as soon as the first tile is on the shelf', () => {
+    const level = CHOICE_FROM, pile = new Pile(makeLevel(level))
+    const game = { level, pile: pile.snapshot(), sets: pile.setsLeft, landed: 0, earned: 0, rescues: 0, helped: false }
+    expect(mayChoose({ level, game })).toBe(true)
+    pile.pick(pile.free()[0]!)
+    expect(mayChoose({ level, game: { ...game, pile: pile.snapshot() } })).toBe(false)
+  })
   it('are each mended once in a season, whatever the player chooses', () => {
     const progress = freshProgress(), random = seeded(3)
     for (let season = 0; season < 4; season++) {

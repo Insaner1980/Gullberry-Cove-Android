@@ -1,9 +1,10 @@
-import { LIFE_URL, loadUnpacked, persist } from '../art/assets.ts'
-import type { Look, Looks } from '../content/seasons.ts'
+import type { Scenery } from '../content/archipelago.ts'
+import { loadUnpacked, persist } from '../art/assets.ts'
+import type { Look } from '../content/seasons.ts'
 import { WORLD } from '../content/island.ts'
 import { around, fitTo, RATIO } from './camera.ts'
-import { paintingOf, renew } from './dye.ts'
-import { newTexture, useProgram } from './gl.ts'
+import { keepPreview, paintingOf, renew } from './dye.ts'
+import { finishPainting, newTexture, useProgram } from './gl.ts'
 import type { Frame, Painter } from './painter.ts'
 
 /** How the air moves in each look: shadows of clouds, fog, northern lights, glitter on the water and its colour. */
@@ -19,10 +20,10 @@ const MOODS: Record<Look, Mood> = {
   aurora: mood(0, 0.45, [0.55, 0.95, 0.85], 0, 1),
   heather: mood(0.32, 0.7, [1, 0.94, 0.86]),
   sunset: mood(0.18, 1, [1, 0.72, 0.4]),
-  mist: mood(0.06, 0.25, [1, 1, 1], 1),
+  mist: mood(0.06, 0.25, [1, 1, 1], 0.74),
 }
 
-const CLOTH = 256
+export const CLOTH = 256
 /** Looks up the soft pattern, laid over the painting so many times across and down. Its fineness is worked out here and not by the graphics processor, so it can be left out where it is not needed. */
 const cloth = (across: number, down: number, shift: string): string =>
   `textureLod(cloth, at * vec2(${across.toFixed(2)}, ${down.toFixed(2)}) + time * vec2(${shift}), grain + ${Math.log2(Math.max(across, down / RATIO)).toFixed(3)})`
@@ -41,20 +42,21 @@ uniform vec3 shineBase, shineFresh;
 out vec4 colour;
 
 const vec2 PIXEL = 1.0 / vec2(${WORLD.width}.0, ${WORLD.height}.0);
-/** Beyond the edge the open sea of the painting goes on, folded back and forth. */
-float fold(float v, float low, float high) {
-  if (v < 0.0) { float d = mod(-v, 2.0 * low); return min(d, 2.0 * low - d); }
-  if (v > 1.0) { float d = mod(v - 1.0, 2.0 * high); return 1.0 - min(d, 2.0 * high - d); }
-  return v;
-}
 void main() {
   vec2 at = (gl_FragCoord.xy - lies.xy) / lies.zw;
   at.y = 1.0 - at.y;
-  float out_ = max(max(-at.y, at.y - 1.0), 0.0);
-  vec2 p = vec2(fold(at.x + out_ * 0.7, 20.0 * PIXEL.x, 16.0 * PIXEL.x), fold(at.y, 42.0 * PIXEL.y, 56.0 * PIXEL.y));
-  vec3 here = texture(life, p).rgb;
+  // Continue the sea with unbroken swells, fading out painted detail at the edge.
+  vec2 p = clamp(at, 0.0, 1.0);
+  float distanceOut = length((at - p) / PIXEL);
+  float outside = smoothstep(0.0, 96.0, distanceOut);
+  vec3 here = mix(texture(life, p).rgb, vec3(1.0, 0.0, 0.0), outside);
   float wet = smoothstep(0.03, 0.3, here.r);
   float fresher = texture(mask, p).a;
+  if (distanceOut > 0.0) {
+    // Soften the boundary between restored and grey water beyond the painting.
+    vec2 spread = min(distanceOut, 180.0) * 0.42 * PIXEL;
+    fresher = 0.5 * fresher + 0.25 * (textureLod(mask, p - spread, 0.0).a + textureLod(mask, p + spread, 0.0).a);
+  }
   vec4 air = mix(airBase, airFresh, fresher);
   vec3 shine = mix(shineBase, shineFresh, fresher);
 
@@ -71,16 +73,22 @@ void main() {
     float gust = smoothstep(0.35, 0.75, ${cloth(1.1, 0.7, '-0.035, -0.008')}.r);
     float sway = sin(time * 1.25 + at.x * 34.0 + at.y * 9.0) * (0.45 + gust) + gust * 0.9;
     float tremble = sin(time * 4.1 + at.x * 260.0 + at.y * 170.0) * (0.25 + gust * 0.6);
-    push += vec2(sway * 3.2 + tremble * 0.65, tremble * 0.55) * here.g;
+    push += vec2(sway * 3.7 + tremble * 0.65, tremble * 0.65) * here.g;
   }
   vec2 q = p + push * PIXEL;
   // Water never carries a piece of the shore along.
   if (wet > 0.0) q = mix(p, q, max(1.0 - wet, smoothstep(0.02, 0.2, textureLod(life, q, 0.0).r)));
   vec3 c = vec3(0.0);
-  if (fresher < 1.0) c = textureLod(base, q, detail.x).rgb * (1.0 - fresher);
-  if (fresher > 0.0) c += textureLod(fresh, q, detail.y).rgb * fresher;
+  // Carry the local water colour (including fog and unrestored areas) out to sea.
+  // Widen the sample gradually, without stretching individual pixels into stripes.
+  float blur = log2(1.0 + min(distanceOut, 210.0) * 0.36);
+  if (fresher < 1.0) c = textureLod(base, q, detail.x + blur).rgb * (1.0 - fresher);
+  if (fresher > 0.0) c += textureLod(fresh, q, detail.y + blur).rgb * fresher;
 
   if (wet > 0.0) {
+    if (outside > 0.0) {
+      c *= 1.0 + outside * (0.22 * swellA.g + 0.16 * swellB.r - 0.23);
+    }
     // Bright lines wander over the open water, and here and there the light catches a wave.
     float line = 1.0 - abs(swellA.r + swellB.r - 1.0) * 5.0;
     c += shine * smoothstep(0.55, 1.0, line) * wet * (0.02 + 0.045 * air.w);
@@ -92,7 +100,7 @@ void main() {
     // Foam washes in and out along the shore.
     float wash = here.r * 13.0 + time * 0.9 + swellA.g * 3.0;
     float foam = smoothstep(0.72, 1.0, sin(wash)) * smoothstep(0.10, 0.2, here.r) * (1.0 - smoothstep(0.34, 0.62, here.r));
-    c += mix(vec3(0.6), shine, 0.4) * foam * here.b * (0.10 + 0.12 * swellB.r) * (0.35 + dot(c, vec3(0.6)));
+    c += mix(vec3(0.8), shine, 0.4) * foam * here.b * (0.16 + 0.18 * swellB.r) * (0.35 + dot(c, vec3(0.6)));
   }
   // The brook runs down the hill.
   if (wet < 1.0 && here.b > 0.01) {
@@ -118,7 +126,7 @@ void main() {
 }`
 
 /** A soft pattern that repeats without a seam. The third part is finer and sharper than the first two. */
-function weave(): Uint8Array {
+export function weave(): Uint8Array {
   const data = new Uint8Array(CLOTH * CLOTH * 4).fill(255)
   const part = (channel: number, first: number, octaves: number): void => {
     const sum = new Float32Array(CLOTH * CLOTH)
@@ -153,9 +161,10 @@ export class LivingPainter implements Painter {
   private readonly canvas: HTMLCanvasElement
   private readonly gl: WebGL2RenderingContext
   private readonly cloth = weave()
-  private looks: Looks | null = null
+  private looks: Scenery | null = null
+  private loading?: Scenery
   private generation = 0
-  private readonly uploads = new Map<Look | 'life', Upload>()
+  private uploads = new Map<Look | 'life', Upload>()
   private maskTexture: WebGLTexture | null = null
   private spread = -1
   private places = new Map<string, WebGLUniformLocation | null>()
@@ -186,34 +195,44 @@ export class LivingPainter implements Painter {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, CLOTH, CLOTH, 0, gl.RGBA, gl.UNSIGNED_BYTE, this.cloth)
     gl.generateMipmap(gl.TEXTURE_2D)
   }
-  private async upload(name: Look | 'life'): Promise<Upload> {
-    const { gl } = this, picture = await (name === 'life' ? loadUnpacked(LIFE_URL) : paintingOf(name)), { width } = picture
+  private async upload({ island, fresh }: Scenery, name: Look | 'life'): Promise<Upload> {
+    const { gl } = this, picture = await (name === 'life' ? loadUnpacked(island.life) : paintingOf(name, island)), { width } = picture
     let texture: WebGLTexture | undefined
     try {
       texture = newTexture(gl, UNITS.base, gl.CLAMP_TO_EDGE, gl.LINEAR_MIPMAP_LINEAR)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture)
       gl.generateMipmap(gl.TEXTURE_2D)
+      if (name === fresh) {
+        if (this.looks && this.looks.fresh !== fresh) await finishPainting(gl)
+        keepPreview(name, island, picture)
+      } else picture.close()
       return { texture, width }
     } catch (error) {
+      picture.close()
       if (texture) gl.deleteTexture(texture)
       throw error
-    } finally { picture.close() }
+    }
   }
-  async prepare(looks: Looks): Promise<void> {
+  async prepare(looks: Scenery): Promise<void> {
     if (this.gl.isContextLost()) throw new Error('Graphics unavailable')
     const generation = this.generation
-    this.looks = looks
-    await renew<Look | 'life', Upload>(this.uploads, [looks.base, looks.fresh, 'life'], (name) => this.upload(name),
+    this.loading = looks
+    const next = this.looks?.island === looks.island ? this.uploads : new Map<Look | 'life', Upload>()
+    await renew<Look | 'life', Upload>(next, [looks.base, looks.fresh, 'life'], (name) => this.upload(looks, name),
       ({ texture }) => this.gl.deleteTexture(texture),
-      () => generation === this.generation && this.looks === looks && !this.gl.isContextLost())
+      () => generation === this.generation && this.loading === looks && !this.gl.isContextLost())
+    if (next !== this.uploads) for (const old of this.uploads.values()) this.gl.deleteTexture(old.texture)
+    this.uploads = next
+    this.looks = looks
   }
+  finishFrame(): Promise<void> { return finishPainting(this.gl) }
   resize(ratio: number): void {
     fitTo(this.canvas, { width: innerWidth, height: innerHeight }, ratio)
   }
-  paint({ left, top, width, height, looks, mask, spread, time, hidden }: Frame): void {
+  paint({ screen, left, top, width, height, looks, mask, spread, time, hidden }: Frame): void {
     const { gl, canvas } = this, base = this.uploads.get(looks.base), fresh = this.uploads.get(looks.fresh), life = this.uploads.get('life')
     if (!base || !fresh || !life || gl.isContextLost()) return
-    const ratio = canvas.width / innerWidth
+    const ratio = canvas.width / screen.width
     for (const [name, { texture }] of Object.entries({ base, fresh, life })) {
       gl.activeTexture(gl.TEXTURE0 + UNITS[name as 'base' | 'fresh' | 'life'])
       gl.bindTexture(gl.TEXTURE_2D, texture)
@@ -238,7 +257,7 @@ export class LivingPainter implements Painter {
     }
     if (!hidden) { gl.drawArrays(gl.TRIANGLES, 0, 3); return }
     gl.enable(gl.SCISSOR_TEST)
-    for (const part of around(hidden, { width: innerWidth, height: innerHeight })) {
+    for (const part of around(hidden, screen)) {
       const [x, y, right, bottom] = [part.x, part.y, part.x + part.width, part.y + part.height].map((v) => Math.round(v * ratio)) as [number, number, number, number]
       gl.scissor(x, canvas.height - bottom, right - x, bottom - y)
       gl.drawArrays(gl.TRIANGLES, 0, 3)

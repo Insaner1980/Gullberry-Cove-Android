@@ -13,6 +13,7 @@ export function explore(view: HTMLElement, image: HTMLElement, swipe?: (directio
   function draw(): void {
     x = clamp(x, image.offsetWidth, view.clientWidth)
     y = clamp(y, image.offsetHeight, view.clientHeight)
+    view.classList.toggle('magnified', scale > 1)
     image.style.transform = `translate(${x}px,${y}px) scale(${scale})`
     redraw?.()
   }

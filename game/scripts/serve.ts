@@ -47,6 +47,7 @@ if (import.meta.main) {
   })
   try { await serveFolder(folder, Number(port), prefix, wifi ? '0.0.0.0' : undefined) } catch (error) {
     if (!open || (error as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw error
+    if (wifi) throw new Error('Port in use. Stop the existing server and restart it with --wifi.')
     const page = await fetch(address, { redirect: 'error', signal: AbortSignal.timeout(2000) }).catch(() => undefined)
     if (!page?.ok || await page.text() !== readFileSync(join(folder, 'index.html'), 'utf8')) throw error
     console.log('The game is running already.')

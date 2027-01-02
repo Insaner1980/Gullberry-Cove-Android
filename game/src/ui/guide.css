@@ -26,7 +26,9 @@
 }
 .pip-line { order: 3; margin-right: auto; max-width: 100%; }
 .home-pip { align-self: flex-start; margin: auto 0 14px var(--safe-l); font-size: 1.0625rem; line-height: 1.28; max-width: min(415px, 100%); }
-.home .pip-line, .won .pip-line:not(.cheering), .home:has(.ending-place:not(:empty)) .home-pip, .home:has(.bubble) .home-pip:not(:has(.trip-link)) { display: none; }
+/* Keep :has off the game root. WebView keeps watching it even after leaving home or a win. */
+.home .pip-line, .won .pip-line:not(.cheering), .home .home-screen:has(~ .ending-place:not(:empty)) .home-pip,
+.home .home-screen:has(~ .touch-layer .bubble) .home-pip:not(:has(.trip-link)) { display: none; }
 .speaking {
   gap: 5px; background: linear-gradient(#fffdf1, #ffedc5); border: 2px solid #f6c471;
   box-shadow: inset 0 0 0 2px #fff9db, 0 3px 0 #9c5e30, 0 7px 12px #11233245;
@@ -74,7 +76,7 @@
 }
 /* Leave the full-height prize card in charge on short phones. */
 @media (orientation: portrait) and (max-height: 640px) {
-  .won:has(.goodies) .pip-line { display: none; }
+  .won .level:has(~ .ending-place .goodies) .pip-line { display: none; }
 }
 @media (max-width: 380px), (max-height: 500px) {
   .pip-line, .home-pip { font-size: 0.9rem; }
@@ -181,7 +183,7 @@ a.guide-link { min-height: 48px; text-underline-offset: 3px; }
 .pip-pick { position: absolute; inset: 0; }
 .pip-target { position: absolute; transform: translate(-50%, -50%); min-height: 44px; min-width: 44px; border-radius: 14px; box-shadow: inset 0 0 0 2px #ffdf71; }
 .pip-target.plain-tile { box-shadow: none; }
-body:has(.pip-pick, .rehearsal) :is(.pip-line, .home-pip) { visibility: hidden; }
+.guide-overlay :is(.pip-line, .home-pip) { visibility: hidden; }
 .pip-target:is(:hover, :focus-visible) { background: #fff5a14d; outline: 3px solid white; }
 
 /* An inert board under a clear sheet. Only the glowing practice control responds. */
@@ -208,7 +210,16 @@ body:has(.pip-pick, .rehearsal) :is(.pip-line, .home-pip) { visibility: hidden; 
   animation: practice-glow 880ms ease-in-out infinite alternate;
 }
 .practice-tap::before, .island-ring::before, .hidden-find[aria-current='step']::before { content: ''; pointer-events: none; position: absolute; left: calc(50% - 12px); top: -30px; border: 12px solid transparent; border-top: 20px solid #ffcc47; filter: drop-shadow(0 2px 2px #3f2709); }
+.sheet:has(.practice-helper:enabled)::backdrop { background: transparent; }
+.practice-helper::before { z-index: 1; }
+.practice-helper::after {
+  content: ''; position: absolute; inset: -6px; border-radius: 22px; pointer-events: none;
+  box-shadow: 0 0 0 150vmax #04243067;
+}
 .practice-tap:disabled { display: none; }
+@media (orientation: landscape) {
+  .practice-tap.practice-helper::before { left: -30px; top: calc(50% - 16px); rotate: -90deg; }
+}
 .island-ring { position: fixed; top: 0; left: 0; z-index: -1; aspect-ratio: 1; pointer-events: none; }
 .island-ring.at-edge::before { top: calc(50% - 10px); }
 .home-pip:has(.island-ring) { z-index: auto; }

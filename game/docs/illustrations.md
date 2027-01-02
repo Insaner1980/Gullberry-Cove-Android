@@ -40,6 +40,22 @@ Reference `05-cottage-and-awards.png`, transparent background.
 
 Transparent sprite sheet for a mobile game. Exact regular 3 columns by 3 rows. 9 distinct items separated by clear gaps centered in equal invisible cells, no borders, text, background or checkmarks. TOP row three individual thick horizontal brush strokes of textured acrylic paint with bristle marks: red ochre, sea blue, warm honey yellow. MIDDLE row three rectangular panels of richly detailed rows of overlapping cottage roof shingles, first fired clay red, second natural slate grey, third pine green. BOTTOM row: first an empty wooden window planter box seen from front, second same box overflowing with pink roses and leaves, third beautiful wooden blank honey gold polished rounded rectangular game button with little brass rivets. Keep every item wide, about 90% width of its cell and about 60% height, show full outline, all viewed from front. Completely transparent background.
 
+## Island, puzzle and logbook artwork
+
+Built-in ImageGen, three square sheets. These condensed production prompts describe the source art before cropping and WebP export to `game/public/art/ui`. Use the same hand-painted coastal style throughout, with no text, labels or interface controls.
+
+### keepsakes.webp
+
+Create a transparent four by four sprite sheet. Centre each separate illustration in its own cell. Paint six brass enamel medals with fabric ribbons showing a red island cottage, a lighthouse, a sunrise, a sailboat, a curling wave and a white stag. Finish the second row with a gold trophy and a blue cottage. In the third row paint a sprig of heather with a red wax seal, the young gull captain peering over an edge, a cancelled lighthouse stamp and a rowboat tied to a post. The last row contains four upper-left corner decorations made of apple blossom, orange maple leaves, snowy fir and summer daisies.
+
+### paper.webp, cloth.webp, walnut.webp, postcard.webp
+
+Paint four flush square panels in a two by two grid, viewed straight on. Give the first three subtle uninterrupted textures of warm cream writing paper, deep teal book cloth and dark polished horizontal walnut grain. The fourth is a blank cream postcard with daisies in opposite corners, a cancelled lighthouse stamp at the top right and a small sailboat engraving at the bottom centre. Leave the middle empty for the island photograph.
+
+### greenhouse.webp, mallard.webp, garden.webp, shore.webp
+
+Paint four full-bleed square views of the Finnish island in a two by two grid. Top left, a sunlit glass greenhouse full of tomatoes beside a timber shed, a footbridge and a rocky stream. Top right, a mallard drake floating among reflections below a red boathouse and jetty. Bottom left, a flower garden beside a cottage. Bottom right, a pine-framed rocky shore looking out to sea. Leave the foreground of the last two views free for collectible art.
+
 ## stall.webp
 
 Reference `03-shop-and-album.png`, opaque background.

@@ -1,4 +1,6 @@
 import { artUrl, findUrl, loadImage } from '../art/assets.ts'
+import { COVE, PINEWOOD, viewOf, type Island } from '../content/archipelago.ts'
+import { OTTO_NOTE } from '../content/pinewood.ts'
 import { ISLES, looksOf, TREATS, chapterOf } from '../content/seasons.ts'
 import type { Scene } from '../island/scene.ts'
 import { explore } from './gestures.ts'
@@ -24,7 +26,7 @@ export function visitIsland(isle: Isle, { progress, save, changed, cue }: Voyage
   function showPrize(): void {
     view.querySelectorAll('button').forEach((b) => b.remove())
     status.replaceChildren(sprite(isle.animal, 58), h('span', {}, h('b', { text: isle.family + ' at home' }), h('br'), gift.name), sprite(gift.id, 56))
-    note.textContent = isle.note
+    note.textContent = isle.note + (progress.level >= progress.pinewoodStart ? ' Your gift is in Gullberry Cove.' : '')
     const back = wideButton('Done', 'primary', sheet.close)
     note.after(back)
     back.focus({ preventScroll: true })
@@ -64,7 +66,15 @@ export function visitIsland(isle: Isle, { progress, save, changed, cue }: Voyage
   prompt()
 }
 
-export function chart(options: Voyage & { scene: Scene }): void {
+export function crossing(target: Island): HTMLElement {
+  const panel = h('div', { class: 'crossing', role: 'status' },
+    picture(COVE.chart, 'coast'), picture(PINEWOOD.chart, 'pines'), picture(PINEWOOD.ferry, 'ferry'),
+    h('strong', { text: 'Sailing to ' + target.name }))
+  document.body.append(panel)
+  return panel
+}
+
+export function chart(options: Voyage & { scene: Scene; travel: (island: Island) => void }, voyages = false): void {
   const { progress, cue } = options
   cue('page')
   const boat = sprite('model-boat', 62)
@@ -73,20 +83,23 @@ export function chart(options: Voyage & { scene: Scene }): void {
     const left = isle.wins + 1 - progress.level
     const status = h('small')
     const draw = (): void => {
-      if (progress.voyages.includes(isle.id)) status.textContent = 'Read postcard'
+      const complete = progress.voyages.includes(isle.id)
+      button.classList.toggle('completed', complete)
+      if (complete) status.textContent = 'Read postcard'
       else if (left > 0) status.textContent = plural(left, 'more win') + ' to sail'
       else status.textContent = 'Bring home the ' + isle.family.toLowerCase()
     }
-    draw()
     const button = h('button', { type: 'button', class: 'route', disabled: left > 0, onclick: () => {
       cue('splash')
       visitIsland(isle, { ...options, changed: () => { options.changed(); draw() } })
     } }, h('i', { class: `island-art ${isle.id}` }), h('span', { class: 'port' }, h('b', { text: isle.name }), status, left > 0 ? h('progress', { max: isle.wins, value: progress.level - 1, 'aria-label': isle.name }) : null))
+    draw()
     return button
   })
-  const seasons = [...new Set(Array.from({ length: Math.min(10, chapterOf(progress.level)) }, (_, i) => looksOf(i).fresh))]
-  const home = h('button', { type: 'button', class: 'port-home', onclick: () => sheet.close() },
-    h('i', { class: 'island-art' }), h('b', { class: 'port', text: 'Home' }))
+  const viewed = options.scene.island
+  const seasons = [...new Set(Array.from({ length: Math.min(10, chapterOf(viewOf(progress, viewed).local)) }, (_, i) => looksOf(i).fresh))]
+  const home = h('button', { type: 'button', class: 'port-home', onclick: () => { sheet.close(); if (viewed !== COVE) options.travel(COVE) } },
+    h('i', { class: 'island-art' }), h('b', { class: 'port', text: viewed === COVE ? 'Home' : 'Gullberry Cove' }))
   const sea = h('div', { class: 'sea' },
     fragment('<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M25 86 C25 65 77 84 74 61 S22 65 25 39 S74 43 74 13" vector-effect="non-scaling-stroke"/></svg>'),
     ...['compass', 'chart-bird', 'chart-bird', 'shoal'].map(name => h('i', { class: 'engraving ' + name })), ...rows, home, boat)
@@ -98,7 +111,42 @@ export function chart(options: Voyage & { scene: Scene }): void {
   const postcards = wideButton(seasons.length ? 'Postcards' : 'My island photo', 'primary', () => openPhoto(options.scene, undefined, [undefined, ...seasons]))
   postcards.prepend(h('i', { class: 'engraving prints' }))
   const marina = h('section', { class: 'marina' }, postcards)
-  const sheet = openSheet({ title: 'Island map', look: 'wide', content: [ocean, h('div', { class: 'zoom-buttons' }, reset, out), marina], onClose: gestures.close })
+  const left = progress.pinewoodStart - progress.level
+  const status = progress.level < 91 ? 'Distant pines' : plural(left, 'more win') + ' to sail'
+  function destination(island: Island, art: HTMLElement): HTMLButtonElement {
+    const current = viewed === island
+    const action = current ? 'You are here' : 'Visit'
+    const label = island === PINEWOOD && left > 0 ? status : action
+    return h('button', { type: 'button', class: 'destination', onclick: () => {
+      if (island === PINEWOOD && left > 0) {
+        const when = progress.level > 100 ? 'Finish this season in Gullberry Cove.' : 'The ferry returns after 100 wins.'
+        openSheet({ title: island.name, look: 'note', content: [picture(PINEWOOD.chart, 'pine-preview'), h('p', { text: when + ' ' + plural(left, 'more win') + ' to sail.' })] })
+        return
+      }
+      sheet.close()
+      if (!current) { cue('ferry'); options.travel(island) }
+    } }, art, h('span', { class: 'port' }, h('b', { text: island.name }), h('small', { text: label })))
+  }
+  const islands = h('div', { class: 'island-route' }, destination(COVE, picture(COVE.chart)))
+  if (progress.level > 60) {
+    islands.append(fragment('<svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M25 67 C22 43 78 57 75 29"/></svg>'),
+      picture(PINEWOOD.ferry, 'chart-ferry'), destination(PINEWOOD, picture(PINEWOOD.chart, progress.level < 91 ? 'distant' : '')))
+  }
+  const letter = wideButton('Read Otto’s note', 'plain', () => openSheet({ title: 'A note from Otto', look: 'note', content: [h('p', { text: OTTO_NOTE })] }))
+  const zoom = h('div', { class: 'zoom-buttons' }, reset, out)
+  const tabs = h('div', { class: 'chart-tabs', role: 'group', 'aria-label': 'Sea chart' })
+  const buttons = ['Islands', 'Voyages'].map((text, i) => h('button', { type: 'button', text, onclick: () => show(i === 1) }))
+  tabs.append(...buttons)
+  function show(trips: boolean): void {
+    gestures.reset()
+    buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(trips === (i === 1))))
+    islands.hidden = trips
+    ocean.hidden = zoom.hidden = !trips
+    letter.hidden = trips || left > 0
+    marina.classList.toggle('island-photos', !trips)
+  }
+  const sheet = openSheet({ title: 'Sea chart', look: 'wide', content: [tabs, islands, ocean, zoom, letter, marina], onClose: gestures.close })
+  show(voyages || progress.level < 91)
 }
 
 export function paintCottage({ progress, changed, save, cue }: Voyage): void {

@@ -1,8 +1,39 @@
-import { describe, expect, it } from 'vitest'
-import { hasFoley, renderFoley } from '../../src/audio/foley.ts'
+import { describe, expect, it, vi } from 'vitest'
+import { Sound } from '../../src/audio/audio.ts'
+import { FOLEY_RATE as RATE, hasFoley, renderFoley } from '../../src/audio/foley.ts'
 import { OBJECTS } from '../../src/content/objects.ts'
+import { freshProgress } from '../../src/save/progress.ts'
 
-const RATE = 22050
+it('shares pending sounds across level loads and retries after a worker failure', () => {
+  const postMessage = vi.fn(), terminate = vi.fn(), set = vi.fn()
+  class Renderer {
+    static current: Renderer
+    constructor() { Renderer.current = this }
+    postMessage = postMessage
+    terminate = terminate
+    onerror!: () => void
+    onmessage!: (event: { data: { name: string; samples: Float32Array } }) => void
+  }
+  vi.stubGlobal('Worker', Renderer)
+  vi.stubGlobal('AudioBuffer', class { getChannelData() { return { set } } })
+  vi.stubGlobal('window', globalThis)
+  try {
+    const sound = new Sound(freshProgress().settings)
+    sound.prepare(['bell', 'bell'])
+    sound.prepare(['bell', 'stool'])
+    expect(postMessage.mock.calls).toEqual([['bell'], ['stool']])
+    const samples = new Float32Array([0.25, 0.1])
+    Renderer.current.onmessage({ data: { name: 'bell', samples } })
+    expect(set).toHaveBeenCalledWith(samples)
+    expect(terminate).not.toHaveBeenCalled()
+    Renderer.current.onerror()
+    sound.prepare(['bell', 'stool'])
+    expect(postMessage.mock.calls).toEqual([['bell'], ['stool'], ['stool']])
+    Renderer.current.onmessage({ data: { name: 'stool', samples } })
+    expect(terminate).toHaveBeenCalledTimes(2)
+  } finally { vi.unstubAllGlobals() }
+})
+
 /** How often the wave crosses zero in a second, a rough measure of how bright a sound is. */
 const brightness = (data: Float32Array): number => data.reduce((n, v, i) => n + (i > 0 && v * data[i - 1]! < 0 ? 1 : 0), 0) / (data.length / RATE)
 /** The share of the energy that falls in the first tenth of a second. */

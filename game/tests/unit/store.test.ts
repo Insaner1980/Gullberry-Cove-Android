@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { almostWon } from '../../scripts/player.ts'
 import { freshProgress } from '../../src/save/progress.ts'
 import { BACKUP_KEY, SAVE_KEY, Store } from '../../src/save/store.ts'
 
@@ -7,6 +8,60 @@ const shelf = (start: Record<string, string> = {}): { data: Map<string, string>;
   return { data, get: (k) => data.get(k) ?? null, set: (k, v) => { data.set(k, v) } }
 }
 const text = (level: number, revision = 0): string => JSON.stringify({ ...freshProgress(), level, revision })
+
+describe('the crossing', () => {
+  const key = SAVE_KEY + '.pending'
+  const legacy = (level: number, revision = 4) => JSON.stringify({
+    ...freshProgress(), version: 9, pinewoodStart: undefined, level, revision, coins: 75, premiumGift: true,
+  })
+  it.each([[99, 101], [100, 101], [101, 111], [103, 111], [110, 111], [150, 151], [250, 251]])('finishes the old chapter at %i', (level, start) => {
+    const storage = shelf({ [SAVE_KEY]: legacy(level!) })
+    const store = new Store(storage)
+    store.recoverPending()
+    expect(store.progress).toMatchObject({ version: 10, revision: 5, level, pinewoodStart: start })
+    const again = new Store(storage)
+    again.recoverPending()
+    expect(again.progress).toEqual(store.progress)
+    expect(again.reset()).toBe(true)
+    expect(new Store(storage).progress).toMatchObject({ level: 1, pinewoodStart: 101, premiumGift: true })
+  })
+  it('recovers the last complete legacy move before choosing a boundary', () => {
+    for (const [pending, level] of [[legacy(101), 101], [legacy(101, 3), 100], ['{"revision":4,"version":9,"level":101}', 100]] as const) {
+      const storage = shelf({ [SAVE_KEY]: legacy(100), [key]: pending })
+      const store = new Store(storage)
+      store.recoverPending()
+      expect(new Store(storage).progress).toMatchObject({ level, pinewoodStart: level === 101 ? 111 : 101 })
+    }
+  })
+  it('retains the selected Cove place, shelf, undo order, wish and Daily across two loads', () => {
+    const { progress } = almostWon(103, { done: [3, 5], place: 1, wish: { who: 'otto', find: 'bell', sets: 2, made: 1, story: true } })
+    progress.daily = { day: '2026-12-29', best: 12, game: almostWon(9).progress.game }
+    const storage = shelf({ [SAVE_KEY]: JSON.stringify({ ...progress, version: 9, pinewoodStart: undefined }) })
+    const store = new Store(storage)
+    store.recoverPending()
+    expect(new Store(storage).progress).toEqual({ ...progress, pinewoodStart: 111, revision: 1 })
+  })
+  it('keeps both sources if writing the migration fails', () => {
+    const storage = shelf({ [SAVE_KEY]: legacy(100), [key]: legacy(101) })
+    const store = new Store({ ...storage, set: () => { throw Error('full') } })
+    store.recoverPending()
+    expect(store.notice).toBe('volatile')
+    expect(storage.get(SAVE_KEY)).toBe(legacy(100))
+    expect(storage.get(key)).toBe(legacy(101))
+  })
+  it('uses the matching boundary without rolling back other moves, or protects the ambiguous save', () => {
+    const damaged = JSON.stringify({ ...freshProgress(), level: 103, pinewoodStart: 121, coins: 42, revision: 5 })
+    const storage = shelf({ [SAVE_KEY]: damaged })
+    const blocked = new Store(storage)
+    blocked.save()
+    expect(blocked.notice).toBe('ambiguous')
+    expect(storage.get(SAVE_KEY)).toBe(damaged)
+    storage.set(BACKUP_KEY, text(103, 4))
+    const recovered = new Store(storage)
+    recovered.recoverPending()
+    expect(new Store(storage).progress).toMatchObject({ pinewoodStart: 101, coins: 42, revision: 6 })
+  })
+})
 
 describe('the store', () => {
   it('migrates welcome receipts without granting another gift or keeping the identifier', () => {
@@ -40,6 +95,18 @@ describe('the store', () => {
     expect(store.behind()).toBe(true)
     store.save()
     expect(storage.get(SAVE_KEY)).toBe(text(13, 4))
+  })
+  it('preserves a concurrent save at the recovered backup revision', () => {
+    const storage = shelf({ [SAVE_KEY]: text(8, 8), [BACKUP_KEY]: text(9, 9) })
+    const older = new Store(storage)
+    storage.data.delete(SAVE_KEY)
+    const recovered = new Store(storage)
+    expect(recovered.notice).toBe('restored')
+    older.save()
+    const written = storage.get(SAVE_KEY)
+    expect(recovered.behind()).toBe(true)
+    recovered.save()
+    expect(storage.get(SAVE_KEY)).toBe(written)
   })
   it('does not replace a complete island with a partial closing snapshot', () => {
     const pending = JSON.stringify({ version: 9, revision: 4 })

@@ -34,11 +34,11 @@ export function createCoach(progress: Progress, save: () => void, calm: () => bo
       }, 2400)
     }, 11_000)
   }
-  function react(finale: boolean): void {
+  function react(finale: boolean, bounce: boolean): void {
     if (calm()) return
     clearTimeout(idle)
     element.dataset['pose'] = 'coin'
-    more.animate([{ transform: 'translateY(0)' }, { transform: finale ? 'translateY(-13px) rotate(-8deg)' : 'translateY(-5px) rotate(5deg)' }, { transform: 'none' }], { duration: finale ? 560 : 350 })
+    if (bounce) more.animate([{ transform: 'translateY(0)' }, { transform: finale ? 'translateY(-13px) rotate(-8deg)' : 'translateY(-5px) rotate(5deg)' }, { transform: 'none' }], { duration: finale ? 560 : 350 })
     idle = setTimeout(wake, finale ? 1300 : 780)
   }
   more.addEventListener('pointerenter', wake)

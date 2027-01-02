@@ -1,10 +1,11 @@
 import { platform } from '#platform'
-import { findUrl, hold, LIFE_URL, persist, SAILS_URL, UI_URL } from './art/assets.ts'
+import { findUrl, hold, persist, prepareControls, UI_URL } from './art/assets.ts'
 import { Sound } from './audio/audio.ts'
 import { PEOPLE } from './content/people.ts'
-import { animalsAt, chapterOf, inPort, ISLES, DYE_URL, looksOf, picturesOf, SUMMER_URL, TREATS } from './content/seasons.ts'
+import { COVE, PINEWOOD, route, viewOf, type Island } from './content/archipelago.ts'
+import { animalsAt, inPort, ISLES, TREATS } from './content/seasons.ts'
 import { Scene } from './island/scene.ts'
-import { FINDS, PLACES, withWanted } from './puzzle/levels.ts'
+import { FINDS, withWanted } from './puzzle/levels.ts'
 import { browserStore } from './platform/platform.ts'
 import { Maker } from './puzzle/maker.ts'
 import { adjust } from './save/progress.ts'
@@ -17,9 +18,10 @@ import { openGuide } from './ui/handbook.ts'
 import { createHome } from './ui/home.ts'
 import { icon } from './ui/icons.ts'
 import { createPlay, type Result } from './ui/play.ts'
+import { createRehearsal } from './ui/rehearsal.ts'
 import { applySettings, openSettings } from './ui/settings.ts'
 import { coin, showCard, wideButton } from './ui/parts.ts'
-import { ask, closeTopSheet, sheetEvents, sheetIsOpen } from './ui/sheet.ts'
+import { ask, closeTopSheet, openSheet, sheetEvents, sheetIsOpen } from './ui/sheet.ts'
 import { createTouch } from './ui/touch.ts'
 import { createWin } from './ui/win.ts'
 import { portraitUrl } from './ui/wish.ts'
@@ -41,7 +43,6 @@ const PATIENCE = 400
 const fetchEarly = (...urls: readonly string[]): void => { for (const url of urls) hold(url).catch(() => undefined) }
 
 async function boot(): Promise<void> {
-  fetchEarly(LIFE_URL, SAILS_URL)
   const root = document.getElementById('game')!
   const load = (): Store => {
     const store = new Store(platform.store)
@@ -51,7 +52,12 @@ async function boot(): Promise<void> {
   const store = navigator.locks ? await navigator.locks.request(SAVE_KEY, load) : load()
   const { progress } = store
   const { settings } = progress
-  fetchEarly(...Object.values(looksOf(chapterOf(progress.level))).flatMap(picturesOf))
+  if (store.notice === 'ambiguous') {
+    document.getElementById('loading')?.replaceChildren(h('p', { text: 'Your saved island could not be identified. Your game is safe and has not been changed.' }), wideButton('Try again', 'primary', () => location.reload()))
+    return
+  }
+  const first = route(progress)
+  fetchEarly(first.island.life, first.island.rotor, first.island.summer, first.base === 'grey' ? first.island.grey : first.island.dye)
   // Keep the revision check and the write together across windows.
   let pending: Promise<void> | undefined
   const save = async (): Promise<void> => {
@@ -77,6 +83,9 @@ async function boot(): Promise<void> {
     else reset()
   }
   applySettings(settings)
+  // The graphics chip works on these while the rest gets ready.
+  const rehearsal = createRehearsal(browserStore)
+  rehearsal.begin(progress.level)
   // One who has played before there were wishes gets the first one now.
   if (!progress.wish) settleWish(progress)
   const quiet = matchMedia('(prefers-reduced-motion: reduce)')
@@ -88,6 +97,7 @@ async function boot(): Promise<void> {
   const life = h('canvas', { class: 'scene life', 'aria-hidden': 'true' })
   root.append(canvas, life)
   const scene = new Scene(canvas, life, calm)
+  void prepareControls().catch(() => { /* CSS uses the original sheet until a crop is ready. */ })
 
   const purse = h('span', { class: 'purse' })
   const mute = h('button', { type: 'button', class: 'round mute', onclick: () => {
@@ -112,30 +122,35 @@ async function boot(): Promise<void> {
     },
     startOver,
   }) }, icon('settings'))
-  const homeButton = h('button', { type: 'button', class: 'round to-home', 'aria-label': 'To the island', onclick: goHome }, icon('home'))
+  const homeButton = h('button', { type: 'button', class: 'round to-home', 'aria-label': 'To the island', onclick: () => void goHome() }, icon('home'))
   const tools = h('div', { class: 'level-tools' }, purse, mute, settingsButton, homeButton)
   const ending = h('div', { class: 'ending-place' })
-  const play = createPlay({ root, scene, sound, platform, calm, progress, save, tools, purse, ending, won: (result, daily) => void (daily ? dailyWin(result) : win(result)), lost: again, goHome, active: () => syncPause() })
+  const play = createPlay({ root, scene, sound, platform, calm, progress, save, tools, purse, ending, won: (result, daily) => void (daily ? dailyWin(result) : win(result)), lost: again, goHome: () => void goHome(), active: () => syncPause() })
   let nativePause = false
   let suspended = false
   function syncPause(): void {
     root.inert = nativePause || document.hidden
     for (const sheet of document.querySelectorAll('dialog')) sheet.inert = root.inert
-    const paused = root.inert || sheetIsOpen()
-    play.reading(paused)
-    if (paused === suspended) return
-    suspended = paused
-    if (paused) sound.suspend('overlay')
+    // Sheets pause the board, but their buttons and volume controls still need audio.
+    play.reading(root.inert || sheetIsOpen())
+    if (root.inert === suspended) return
+    suspended = root.inert
+    if (suspended) sound.suspend('overlay')
     else sound.release('overlay')
   }
   sheetEvents.changed = syncPause
   platform.ready((paused) => { nativePause = paused; syncPause() })
   window.coveBack = () => {
     if (root.inert || closeTopSheet()) return true
+    if (crossing) { void goHome(scene.island); return true }
     if (home.element.classList.contains('scenic')) { home.element.querySelector<HTMLButtonElement>('.island-expand')!.click(); return true }
-    if (root.classList.contains('moving-thing')) { touch.leave(); scene.lookAtAll(400); return true }
+    if (root.classList.contains('moving-thing')) { touch.leave(); scene.lookAtAll(400); finishShopping(); return true }
     if (root.classList.contains('home') && !home.element.inert) {
-      if (!ending.childElementCount) return false
+      if (!ending.childElementCount) {
+        if (scene.island === route(progress).island) return false
+        void goHome()
+        return true
+      }
       ending.replaceChildren()
       home.tips()
       return true
@@ -145,10 +160,10 @@ async function boot(): Promise<void> {
   }
   const home = createHome({
     progress, save, ending, purse, calm, scene, play: () => void goOn(), challenge: () => void goOn(true), changed: () => { play.drawPurse(); populate() }, cue: (name) => sound.cue(name),
-    place: (treat) => touch.place(treat),
+    place: (treat) => touch.place(treat), travel: (island, shop) => void goHome(island, shop), finishShopping,
   })
   root.append(home.element, ending)
-  const touch = createTouch({ root, scene, sound, progress, save, calm, busy: () => home.element.inert || ending.childElementCount > 0 || sheetIsOpen(), changed: () => { home.draw(); play.drawPurse(); populate() }, shop: home.openShop, chart: home.chart, tapped: home.tapped })
+  const touch = createTouch({ root, scene, sound, progress, save, calm, busy: () => home.element.inert || ending.childElementCount > 0 || sheetIsOpen(), changed: () => { home.draw(); play.drawPurse(); populate() }, shop: home.openShop, chart: home.chart, tapped: home.tapped, finishShopping })
   const win = createWin({
     progress, save, scene, sound, calm, ending, purse, populate, drawPurse: play.drawPurse, cheer: play.cheer,
     begin: () => { const mine = ++turn; return () => mine === turn }, frame: play.frame, goOn: () => goOn(false, true),
@@ -174,9 +189,12 @@ async function boot(): Promise<void> {
     scene.stories = progress.told
     const onIsland = root.classList.contains('home')
     const { level } = progress
+    const treasure = onIsland && scene.island === route(progress).island && level > 1 && progress.beachLevel !== level
+      ? [{ sprite: level % 3 === 0 ? 'message' : 'pearl', at: scene.island.beach, size: 42, moves: 'surface' as const }] : []
+    if (scene.island === PINEWOOD) { scene.populate(treasure); return }
     scene.populate([
       ...(onIsland && inPort(level) ? [{ sprite: 'merchant', at: [143, 728] as const, size: 85, moves: 'surface' as const }] : []),
-      ...(onIsland && level > 1 && progress.beachLevel !== level ? [{ sprite: level % 3 === 0 ? 'message' : 'pearl', at: [895, 765] as const, size: 42, moves: 'surface' as const }] : []),
+      ...treasure,
       ...(onIsland && level % 9 === 0 ? [{ sprite: 'whale', at: [1495, 755] as const, size: 94, moves: 'surface' as const }] : []),
       ...ISLES.filter((i) => progress.voyages.includes(i.id)).map((i) => ({ sprite: i.animal, at: i.at, size: 50, moves: i.animal === 'stag' ? 'sway' as const : 'surface' as const })),
       ...PEOPLE.filter((p) => progress.told[p.id]).map((p) => ({ sprite: p.id, at: p.at, size: p.size, moves: 'sway' as const })),
@@ -186,11 +204,33 @@ async function boot(): Promise<void> {
     ].filter((r) => !surprises.includes(r.sprite)))
   }
   /** Shows the island as it is before the level that comes next. */
-  async function setIsland(level: number): Promise<void> {
-    const chapter = chapterOf(level)
-    // Nobody lives on the island before the first win, so a new player need not wait for the animals.
-    await Promise.all([scene.load(looksOf(chapter)), level > 1 || progress.treats.length > 0 ? scene.loadSprites() : undefined])
-    scene.restore(progress.done.map((i) => PLACES[i]!))
+  async function setIsland(island: Island, mine: number): Promise<void> {
+    if (progress.level > 1 || progress.treats.length > 0) await scene.loadSprites()
+    if (mine !== turn) return
+    const view = viewOf(progress, island)
+    if (scene.island === island || !root.dataset['island']) await scene.load(view)
+    else {
+      const stalled = sign('The ferry is waiting for the island picture.')
+      stalled.append(wideButton('Go back', 'plain', () => void goHome(scene.island)))
+      const timer = setTimeout(() => { if (mine === turn) root.append(stalled) }, 3000)
+      try {
+        await scene.load(view)
+      } catch {
+        if (mine !== turn) return
+        clearTimeout(timer)
+        stalled.remove()
+        await new Promise<void>(resolve => {
+          let retry = false
+          const sheet = openSheet({ title: 'Island unavailable', look: 'note', content: ['The island picture could not be loaded. Your game is unchanged.'],
+            actions: [wideButton('Try again', 'primary', () => { retry = true; sheet.close() }), wideButton('Go back', 'plain', () => sheet.close())],
+            onClose: () => { if (!retry && mine === turn) void goHome(scene.island); resolve() } })
+        })
+        if (mine === turn) return setIsland(island, mine)
+        return
+      } finally { clearTimeout(timer); stalled.remove() }
+    }
+    if (mine !== turn) return
+    scene.restore(island === route(progress).island ? progress.done.map(i => island.places[i]!) : [])
   }
   function nextLevel(): ReturnType<Maker['get']> {
     const { level, losses, ease } = progress
@@ -217,7 +257,8 @@ async function boot(): Promise<void> {
     if (stocking) return
     stocking = true
     const sprites = persist(() => scene.loadSprites())
-    const remaining = new Set([...ISLES.map((i) => `./art/${i.id}.webp`), ...Object.values(UI_URL), ...PEOPLE.map((p) => portraitUrl(p.id)), ...FINDS.map((id) => findUrl(id)), SUMMER_URL, DYE_URL, ...FINDS.map((id) => findUrl(id, '-after'))])
+    const remaining = new Set([...ISLES.map((i) => `./art/${i.id}.webp`), ...Object.values(UI_URL), ...PEOPLE.map((p) => portraitUrl(p.id)), ...FINDS.map((id) => findUrl(id)), COVE.summer, COVE.dye, COVE.life, COVE.rotor, ...(progress.level >= progress.pinewoodStart - 1 ?
+      [PINEWOOD.summer, PINEWOOD.grey, PINEWOOD.life, PINEWOOD.dye, PINEWOOD.ferry, PINEWOOD.rotor] : []), ...FINDS.map((id) => findUrl(id, '-after'))])
     // Finish each pass before retrying only the pictures that failed.
     await persist(async () => {
       let failure: unknown
@@ -231,8 +272,18 @@ async function boot(): Promise<void> {
   }
 
   let turn = 0
+  /** Settles when the board that was opened last can be played. */
+  let dealt: Promise<void> = Promise.resolve()
+  let crossing = false
+  let shopping = false
+  function finishShopping(): void {
+    if (shopping) void goHome()
+  }
   async function goOn(daily = false, afterWin = false): Promise<void> {
     const mine = ++turn
+    shopping = false
+    const target = route(progress).island
+    crossing = target !== scene.island
     home.element.inert = true
     touch.leave()
     for (const button of ending.querySelectorAll('button')) button.disabled = true
@@ -251,16 +302,34 @@ async function boot(): Promise<void> {
     if (mine !== turn) return
     ending.replaceChildren()
     if (!saved && !daily && progress.wish) level = withWanted(level, progress.wish.find)
-    await insist(() => Promise.all([setIsland(progress.level), play.fetchFaces(level)]), mine)
+    if (progress.level >= progress.pinewoodStart - 1) sound.prepareFerry()
+    if (crossing) sound.cue('ferry')
+    if (crossing && !calm()) {
+      const travel = home.crossing(target)
+      await new Promise(resolve => setTimeout(resolve, 1250))
+      travel.remove()
+      if (mine !== turn) return
+    }
+    await insist(() => play.fetchFaces(level), mine)
     if (mine !== turn) return
+    await insist(() => setIsland(target, mine), mine)
+    if (mine !== turn) return
+    crossing = false
+    root.dataset['island'] = target.id
     root.classList.remove('home')
     populate()
-    void play.start(level, saved, daily).then(stockUp)
-    if (daily) return
-    // The next level, and the pile for another try at this one, are made while this one is played.
-    void maker.get(progress.level + 1, adjust(progress.ease, saved?.helped ? 'helped' : 'clean'), 0, true)
-    if (progress.losses > 0) void maker.get(progress.level, adjust(progress.ease, 'lost'), progress.losses, true)
-    else if (saved) void maker.get(progress.level, progress.ease, 0, true)
+    await rehearsal.ready(level.level, scene)
+    if (mine !== turn) return
+    // Let the opening animation finish before the worker starts scoring future deals.
+    dealt = play.start(level, saved, daily)
+    void dealt.then(() => {
+      if (mine !== turn) return
+      void stockUp()
+      if (daily) return
+      void maker.get(progress.level + 1, adjust(progress.ease, saved?.helped ? 'helped' : 'clean'), 0, true)
+      if (progress.losses > 0) void maker.get(progress.level, adjust(progress.ease, 'lost'), progress.losses, true)
+      else if (saved) void maker.get(progress.level, progress.ease, 0, true)
+    })
   }
   async function dailyWin({ earned, finished }: Result): Promise<void> {
     const mine = ++turn
@@ -273,38 +342,49 @@ async function boot(): Promise<void> {
     sound.cue('win')
     scene.lookAtAll()
     scene.burst(innerWidth / 2, innerHeight / 3, 70, 1)
-    play.cheer('records', 'Open Daily to see your top scores.', 'trophy')
+    play.cheer('records', 'Open Logbook to see your top scores.', 'trophy')
     showCard(ending, 'Daily challenge complete', calm(),
       h('h2', { text: previous && earned > previous ? 'New daily best!' : 'Daily challenge complete!' }),
       h('p', { class: 'earned' }, `${earned} points`),
       prize ? h('p', { class: 'goods' }, coin(), `+${prize} for the first win`) : h('p', { text: `Best for this board: ${progress.daily.best} points` }),
-      wideButton('To my island', 'primary', goHome),
+      wideButton('To my island', 'primary', () => void goHome()),
       wideButton(progress.daily.day < challengeDay(progress) ? 'Play today’s board' : 'Play again', 'plain', () => void goOn(true)))
     play.frame()
   }
 
-  async function goHome(): Promise<void> {
-    turn++
+  async function goHome(island = route(progress).island, shop = false): Promise<void> {
+    const mine = ++turn
+    const visiting = island !== route(progress).island
+    crossing = scene.island !== island
+    shopping = shop
+    touch.leave()
+    document.querySelector('.crossing')?.remove()
     root.querySelector('.waiting')?.remove()
     play.stop()
-    home.element.inert = false
+    home.element.inert = true
     ending.replaceChildren()
     root.classList.add('home')
     root.classList.remove('won')
     play.frame()
     play.drawPurse()
-    const looks = looksOf(chapterOf(progress.level))
-    root.dataset['sky'] = progress.done.length ? looks.fresh : looks.base
-    sound.score(looks.base, 'island', progress.told['hilda'] === 3)
-    home.draw()
-    const mine = turn
-    await insist(() => setIsland(progress.level), mine)
+    const looks = viewOf(progress, island)
+    await insist(() => setIsland(island, mine), mine)
     if (mine !== turn) return
+    crossing = false
+    home.element.inert = false
+    root.dataset['island'] = scene.island.id
+    root.dataset['sky'] = progress.done.length ? looks.fresh : looks.base
+    if (progress.level >= progress.pinewoodStart - 1) sound.prepareFerry()
+    sound.score(looks.base, 'island', progress.told['hilda'] === 3, island === PINEWOOD)
+    home.draw()
     populate()
     scene.onShore(progress.level)
-    scene.lookAtAll()
-    platform.island(progress.level)
-    home.offerPresent()
+    scene.lookAtAll(1600, progress.place)
+    if (shop) { home.openShop(); return }
+    if (!visiting) {
+      platform.island(progress.level)
+      home.offerPresent()
+    }
     if (!ending.childElementCount) home.tips()
     setTimeout(() => { if (mine === turn && !root.querySelector('.home-pip.speaking')) touch.hint() }, 1700)
     void stockUp()
@@ -322,6 +402,11 @@ async function boot(): Promise<void> {
 
   addEventListener('pointerdown', () => sound.unlock(), { capture: true })
   addEventListener('keydown', () => sound.unlock(), { capture: true })
+  // Tiles and scenery already handle pointer events. A synthetic click can hit
+  // a new button under the finger when the board or a speech bubble changes.
+  root.addEventListener('touchstart', event => {
+    if (event.target instanceof Element && event.target.closest('.tile, .scene')) event.preventDefault()
+  }, { passive: false })
   addEventListener('contextmenu', (event) => event.preventDefault())
   document.addEventListener('visibilitychange', () => {
     syncPause()
@@ -338,17 +423,27 @@ async function boot(): Promise<void> {
   // A new player starts at once. Others come home to their island.
   if (progress.level === 1 && !progress.daily.game) await goOn()
   else {
-    if (!progress.game) void nextLevel()
+    // Warm the saved pile while the island opens. goOn retries any missing pictures.
+    if (progress.game) void play.fetchFaces(progress.game.pile).catch(() => {})
+    else void nextLevel()
     await goHome()
+    // A short remaining pile may finish before a single worker can score the next deal.
+    if (progress.game && progress.game.pile.lying.length <= 12) {
+      void maker.get(progress.level + 1, adjust(progress.ease, progress.game.helped ? 'helped' : 'clean'), 0, 'soon')
+    }
   }
   // The initial save and the island's tap targets must be ready before the first prompt.
   if (pending) await pending
   const loop = (now: number): void => {
-    scene.frame(now)
-    home.point()
+    scene.frame(now, suspended)
+    if (!suspended) home.point()
     if (root.classList.contains('raining') !== scene.raining) root.classList.toggle('raining', scene.raining)
     requestAnimationFrame(loop)
   }
+  await rehearsal.ready(progress.level, scene)
+  // Without the deal the whole board is painted at once. Behind the sign, or the first touch would wait for it.
+  if (calm()) await dealt
+  rehearsal.ahead(scene, () => progress.level, () => !suspended && !scene.lively)
   loop(performance.now())
   document.getElementById('loading')?.remove()
   if (store.notice === 'volatile') note(...NOT_SAVED)

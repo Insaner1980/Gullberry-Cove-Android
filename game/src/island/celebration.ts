@@ -24,7 +24,7 @@ export function fly(pen: Pen, x: number, y: number, phase: number): void {
   pen.restore()
 }
 
-function boathouse(pen: Pen, draw: Draw, t: number, arc: number): void {
+function rowBoat(pen: Pen, draw: Draw, t: number): void {
   const x = 420 + 156 * Math.sin(t * 0.32), y = 806 + 3 * Math.sin(4 * t)
   pen.strokeStyle = '#d7ffffbb'
   pen.lineWidth = 2
@@ -34,12 +34,10 @@ function boathouse(pen: Pen, draw: Draw, t: number, arc: number): void {
     pen.stroke()
   }
   draw('oars', x, y, 78, 0.045 * Math.sin(4 * t))
-  if (t < 3) fly(pen, 310 + 140 * t, 712 - 50 * t - 60 * arc, t * 8)
 }
 
-function bathingHut(pen: Pen, draw: Draw, t: number, enter: number): void {
+function dive(pen: Pen, draw: Draw, t: number): void {
   const jump = Math.min(1, t / 1.15)
-  draw('towel-rail', 1014, 715, 48 * enter)
   if (jump < 1) draw('saga', 1115 - jump * 58, 702 + 56 * jump - 32 * Math.sin(jump * Math.PI), 42, -jump * 0.5)
   const splash = Math.max(0, t - 1.1)
   if (splash < 1.2) {
@@ -133,13 +131,19 @@ function bunting(pen: Pen, look: Look, t: number, party: boolean): void {
   }
 }
 
+export type Celebration = { place: number; party: boolean; rowing: boolean; speaker?: string }
+
 /** All cutouts are anchored at the bottom centre, in painting pixels. */
-export function celebrate(pen: Pen, draw: Draw, place: number, t: number, party: boolean, look: Look): void {
+export function celebrate(pen: Pen, draw: Draw, { place, party, rowing, speaker }: Celebration, t: number, look: Look): void {
   // The ten miniature scenes unfold within the existing victory timing.
   const enter = Math.max(0, Math.min(1, (t - 0.1) / 1.25))
   const arc = Math.sin(Math.PI * enter)
-  if (place === 0 || party) boathouse(pen, draw, t, arc)
-  if (place === 1) bathingHut(pen, draw, t, enter)
+  if (rowing) rowBoat(pen, draw, t)
+  if ((place === 0 || party) && t < 3) fly(pen, 310 + 140 * t, 712 - 50 * t - 60 * arc, t * 8)
+  if (place === 1) {
+    draw('towel-rail', 1014, 715, 48 * enter)
+    if (speaker !== 'saga') dive(pen, draw, t)
+  }
   if (place === 2) {
     draw('admiral', 205 + 190 * enter, 395 - arc * 62, 33, 0.4 * Math.cos(t * 11))
     for (let i = 0; i < 6; i++) draw('window-basket', 202 + 37 * i, 459 + 8 * Math.cos(i), 36 * Math.min(1, Math.max(0, t * 3 - i * 0.55)))

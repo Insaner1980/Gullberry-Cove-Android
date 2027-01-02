@@ -35,17 +35,17 @@ export async function flyCoins(from: Spot, purse: HTMLElement, count: number, { 
   await Promise.all(flights)
 }
 
-export function tally(amount: number, { calm, cue }: Stage): HTMLElement {
-  const node = h('b', { text: `+${amount}` })
+export function tally(amount: number, { calm, cue }: Stage, prefix = '+'): HTMLElement {
+  const node = h('b', { text: `${prefix}${amount}` })
   if (calm()) return node
   const begin = performance.now(), ms = Math.min(900, 300 + amount * 6)
   let ticks = 0
   const step = (now: number): void => {
     const share = calm() ? 1 : Math.min(1, Math.max(0, now - begin) / ms)
-    node.textContent = `+${Math.round(amount * share)}`
+    node.textContent = `${prefix}${Math.round(amount * share)}`
     if (share * 5 > ticks) { ticks++; cue('coin') }
     if (share < 1 && node.isConnected) requestAnimationFrame(step)
-    else node.textContent = `+${amount}`
+    else node.textContent = `${prefix}${amount}`
   }
   // It starts once the card is there.
   requestAnimationFrame(step)
@@ -56,9 +56,9 @@ function goodyNode(goody: Goody): HTMLElement {
   const named = (image: Element, text: string, look = ''): HTMLElement => h('span', { class: `goody ${look}` }, h('span', { class: 'goody-art' }, image), h('b', { text }))
   switch (goody.kind) {
     case 'coins': return named(coin(), `+${goody.amount}`)
-    case 'helper': return named(h('span', { class: `helper-badge ${goody.name}` }, icon(goody.name)), goody.count > 1 ? `${HELPERS[goody.name].name} +${goody.count}` : HELPERS[goody.name].name)
-    case 'treat': return named(sprite(goody.treat.id, 62), goody.treat.name, 'rare')
-    case 'animal': return named(sprite(goody.animal.id, 62), goody.animal.name, 'rare')
+    case 'helper': return named(h('span', { class: `helper-badge ${goody.name}` }, icon(goody.name)), `${HELPERS[goody.name].name} +${goody.count}`)
+    case 'treat': return named(sprite(goody.treat.id, 62), goody.treat.name, 'rare decoration')
+    case 'animal': return named(sprite(goody.animal.id, 62), goody.animal.name, goody.animal.id === 'mallard' ? 'rare drake' : 'rare')
   }
 }
 const SHAKE_MS = 520
@@ -82,8 +82,9 @@ export function crate(goodies: readonly Goody[], purse: HTMLElement, stage: Stag
     place.replaceChildren(empty, h('div', { class: 'goodies' }, ...nodes))
     announce(`In the present: ${nodes.map((n) => n.textContent).join(', ')}.`)
     if (!calm()) {
-      empty.animate([{ transform: 'scale(1.2, .82)' }, { transform: 'scale(.92, 1.12)' }, { transform: 'none' }], { duration: 320 })
       const from = middleOf(empty)
+      const destinations = nodes.map(middleOf)
+      empty.animate([{ transform: 'scale(1.2, .82)' }, { transform: 'scale(.92, 1.12)' }, { transform: 'none' }], { duration: 320 })
       for (let i = 0; i < 9; i++) {
         const gold = coin()
         empty.append(gold)
@@ -93,7 +94,7 @@ export function crate(goodies: readonly Goody[], purse: HTMLElement, stage: Stag
           { transform: 'translate(' + dx * 1.3 + 'px,35px) rotate(540deg)', opacity: 0 }], { duration: 850, delay: i * 36, fill: 'both' }).onfinish = () => gold.remove()
       }
       nodes.forEach((n, i) => {
-        const to = middleOf(n)
+        const to = destinations[i]!
         n.animate([{ transform: `translate(${from.x - to.x}px, ${from.y - to.y}px) scale(.2)`, opacity: 0 }, { transform: 'translateY(-26px) scale(1.15)', opacity: 1, offset: 0.65 }, { transform: 'none' }], { duration: 520, delay: 80 + i * 110, fill: 'backwards', easing: 'ease-out' })
       })
       await wait(520 + nodes.length * 110)
@@ -111,10 +112,10 @@ const MENDED_MS = 2700
 /** A tap closes it, but not the one that was still on its way to a find. */
 const TOO_SOON_MS = 450
 /** The moment in which a worn find turns good as new. Play waits behind it. */
-export function showMended(root: HTMLElement, find: string, sum: string, { calm, cue }: Stage): Promise<void> {
+export function showMended(root: HTMLElement, find: string, sum: string, { calm, cue }: Stage, slowBoard: boolean): Promise<void> {
   const { name } = OBJECTS[find]!
   const layer = h('div', { class: 'mended' },
-    h('div', { class: 'mended-find' }, h('i', { class: 'rays' }), picture(findUrl(find), 'worn'), picture(findUrl(find, '-after'), 'new')),
+    h('div', { class: 'mended-find' }, h('i', { class: slowBoard ? 'still-glow' : 'rays' }), picture(findUrl(find), 'worn'), picture(findUrl(find, '-after'), 'new')),
     h('h2', { text: 'Good as new!' }), h('p', { text: name }),
     h('p', { class: 'earned' }, coin(), h('b', { text: `+${MEND_COINS}` })), h('small', { text: sum }))
   root.append(layer)

@@ -1,23 +1,24 @@
-import { findUrl, heldUrl, loadImage, UI_URL } from '../art/assets.ts'
+import { findUrl, heldUrl, hold, loadImage, UI_URL } from '../art/assets.ts'
 import type { Sound } from '../audio/audio.ts'
-import { chapterOf, looksOf } from '../content/seasons.ts'
-import { WORLD } from '../content/island.ts'
+import { PINEWOOD, route } from '../content/archipelago.ts'
+import { shareOf, WORLD } from '../content/island.ts'
 import { OBJECTS } from '../content/objects.ts'
-import { announce, h, picture, plural } from './dom.ts'
+import { announce, h, onScreen, picture, plural } from './dom.ts'
 import { buzz } from './buzz.ts'
 import { createCoach } from './coach.ts'
+import { Covered, LARGE, THICK, TILE_BASE } from './covered.ts'
 import type { Topic } from './lessons.ts'
 import { Guide } from './guide.ts'
 import { HELPERS, helpersAt } from './helpers.ts'
 import { icon } from './icons.ts'
 import { coin, faceOf, showCard, sprite, vanish, wait, wideButton } from './parts.ts'
-import { CHAPTER, COACHED, FINDS, hintAfter, moodOf, PLACES, type Level, type Mood, type Place } from '../puzzle/levels.ts'
-import { GIFT, Pile, pickOne, SET, SHELF, type Tile, type Wrap } from '../puzzle/rules.ts'
+import { CHAPTER, COACHED, FINDS, GILDED_EVERY, hintAfter, moodOf, PLACES, type Level, type Mood, type Place } from '../puzzle/levels.ts'
+import { countKinds, GIFT, Pile, pickOne, SET, SHELF, type Tile, type Wrap } from '../puzzle/rules.ts'
 import type { Platform } from '#platform'
 import { AS_NEW, MEND_COINS, rescuePrice, type Game, type Helper, type Progress } from '../save/progress.ts'
 import type { Spot } from '../island/camera.ts'
 import type { Openings, Scene } from '../island/scene.ts'
-import { isGranted, type Wish } from '../save/wishes.ts'
+import { isGranted, personOf, type Wish } from '../save/wishes.ts'
 import { centreOf, flyCoins, middleOf, showMended, type Stage } from './rewards.ts'
 import { createWishChip, portraitUrl, wishTip } from './wish.ts'
 
@@ -31,10 +32,11 @@ const COIN_TIMES: Record<Mood, number> = { normal: 1, hard: 2, storm: 3 }
 const CHEERS = ['', '', 'Nice!', 'Great!', 'Wonderful!']
 const MAGNET_TIP = 'You have a pair! Magnet can find the third tile.'
 const COMBO_MS = 7000
+/** Skipper stays away from a card with less room than this, in pixels. */
+const SMALLEST_BIRD = 56
 const COMBO_MAX = 5
 /** How long a find flies to the shelf, and how thick a tile is, as a share of its side. The style sheet gets both from here. */
 const FLY_MS = 210
-const THICK = 0.055
 const NEARLY = 3
 /** The size of the area that one set changes, as a share of its place. */
 const BLOOM = 0.5
@@ -47,7 +49,7 @@ const RIM = 20
 export type Result = { level: number; earned: number; helped: boolean; finished: Promise<void> }
 type Options = { root: HTMLElement; scene: Scene; sound: Sound; platform: Platform; calm: () => boolean; progress: Progress; save: () => void; tools: HTMLElement; purse: HTMLElement; ending: HTMLElement; won: (result: Result, daily: boolean) => void; lost: (daily: boolean) => void; goHome: () => void
   active: (on: boolean) => void }
-type Play = { cheer: (topic: Topic, text: string, art: string) => void; reading: (open: boolean) => void; fetchFaces: (level: Level) => Promise<void>; start: (level: Level, saved: Game | null, daily: boolean) => Promise<void>; stop: () => void; resize: () => void; /** Tells the island which part of the screen is open now. */ frame: () => void; drawPurse: (coming?: number) => void }
+type Play = { cheer: (topic: Topic, text: string, art: string) => void; reading: (open: boolean) => void; fetchFaces: (level: Pick<Level, 'tiles'>) => Promise<void>; start: (level: Level, saved: Game | null, daily: boolean) => Promise<void>; stop: () => void; resize: () => void; /** Tells the island which part of the screen is open now. */ frame: () => void; drawPurse: (coming?: number) => void }
 
 /** The pile, the shelf and everything that happens between the first tap and the end of a level. */
 export function createPlay({ root, scene, sound, platform, calm, progress, save, tools, purse, ending, won, lost, goHome, active }: Options): Play {
@@ -58,7 +60,12 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
   const shelf = h('div', { class: 'tray-shelf' }, ...slots)
   const helperRow = h('div', { class: 'helpers' })
   const combo = h('div', { class: 'combo', hidden: true })
+  let pearlIcon: HTMLImageElement | undefined
   const table = h('div', { class: 'table', role: 'group', 'aria-label': 'Pile of finds' })
+  const base = h('img', { src: TILE_BASE })
+  const pictures = new Map<string, HTMLImageElement | ImageBitmap>()
+  let covered: Covered | undefined
+  let underPearl: Tile[] | undefined
   const water = h('div', { class: 'tide', 'aria-hidden': 'true' }, h('i'))
   const tideText = h('span')
   const tideCount = h('p', { class: 'tide-count' }, icon('wave'), tideText)
@@ -89,6 +96,7 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
     active(on)
   }
   let rescues = 0
+  let rescuePicks: number[] = []
   let helped = false
   let sets = 0
   /** Sets made, and those whose light has reached the island. */
@@ -108,6 +116,7 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
   function drawPurse(coming = 0): void {
     if (playing && !daily) drawHelpers()
     const amount = daily ? `${earned} pts` : String(progress.coins - coming)
+    purse.classList.toggle('long', amount.length > 6)
     const label = purse.querySelector('b')
     if (label && label.classList.contains('daily-score') === daily) {
       if (label.textContent !== amount) label.textContent = amount
@@ -115,11 +124,16 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
     else purse.replaceChildren(coin(), h('b', { text: amount }))
   }
   const buttons = new Map<Helper, HTMLButtonElement>()
+  function canShuffle(): boolean {
+    const tiles = pile.rest()
+    return tiles.some((tile) => tile.kind !== tiles[0]!.kind)
+  }
   function drawHelpers(): void {
     for (const [name, button] of buttons) {
       const { name: label, price } = HELPERS[name]
       const left = progress.helpers[name]
-      const disabled = !playing || (left === 0 && progress.coins < price) || (name === 'undo' && !pile.canUndo)
+      const disabled = !playing || (left === 0 && progress.coins < price) ||
+        (name === 'undo' && !pile.canUndo) || (name === 'shuffle' && !canShuffle())
       if (button.disabled !== disabled) button.disabled = disabled
       const supply = left > 0 ? `${left} left` : `costs ${plural(price, 'coin')}`
       const text = `${label}, ${supply}`
@@ -129,7 +143,8 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
     }
   }
   function challengeCount(): void {
-    coach.show('daily', `${plural(sets - made, 'set')} left`)
+    if (made < sets) coach.show('daily', `${plural(sets - made, 'set')} left`)
+    else coach.show()
   }
 
   const nameOf = (kind: string): string => kind === GIFT ? 'Present' : OBJECTS[kind]!.name
@@ -153,14 +168,35 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
     table.style.setProperty('--tile', `${side}px`)
     table.style.setProperty('--thick', `${side * THICK}px`)
     combo.style.setProperty('--box-top', `${area.top}px`)
+    combo.style.setProperty('--box-left', `${area.left}px`)
+    combo.style.setProperty('--box-right', `${innerWidth - area.right}px`)
+    // The counter fits above the box only where the phone keeps its upper edge free.
+    combo.classList.toggle('over-box', area.top >= 20)
+    // Centre the rescue choices on the actual board, between the HUD and the helpers.
+    ending.style.setProperty('--board-left', `${area.left}px`)
+    ending.style.setProperty('--board-width', `${area.width}px`)
+    ending.style.setProperty('--board-bottom', `${innerHeight - area.bottom}px`)
+    fitRescue()
     if (pile.tide > 0) {
       const shore = top + (pile.shore * side) / 2 - side * 0.12
       water.style.cssText = `left:${area.left + 10}px;top:${shore}px;width:${area.width - 20}px;height:${area.bottom - 8 - shore}px`
-      tideCount.style.cssText = `left:${area.left + area.width / 2}px;top:${area.bottom}px`
+      tideCount.style.cssText = `--shelf-left:${places[0]!.left}px;--board-centre:${area.left + area.width / 2}px;top:${area.bottom}px`
     }
     return { places, side, left, top }
   }
   let layout: ReturnType<typeof measureBoard>
+  /** Skipper gives up room on the rescue card when the choices need it, so that none of them is cut off. */
+  function fitRescue() {
+    const card = ending.querySelector<HTMLElement>('[aria-label="The shelf is full"]')
+    if (!card) return
+    card.style.removeProperty('--bird-room')
+    card.classList.remove('no-bird')
+    const over = card.scrollHeight - card.clientHeight
+    const bird = parseFloat(getComputedStyle(card.querySelector('h2')!, '::before').width)
+    if (over <= 0 || !bird) return
+    if (bird - over < SMALLEST_BIRD) card.classList.add('no-bird')
+    else card.style.setProperty('--bird-room', `${bird - over}px`)
+  }
   function onShelf(node: HTMLButtonElement, tile: Tile, spot: number, resized: boolean): string {
     if (resized || node.style.zIndex !== String(2000 + spot)) {
       const { places, side, left, top } = layout
@@ -196,10 +232,22 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
     if (node.disabled !== disabled) node.disabled = disabled
     return position
   }
-  function arrange(resized = false, ids: Iterable<number> = nodes.keys()): void {
+  function arrange(resized = false, ids?: Iterable<number>): void {
+    const previous = layout
     if (resized) layout = measureBoard()
-    for (const id of ids) {
+    // ResizeObserver can repeat the initial layout before the canvas is attached.
+    // With no shelf tiles, matching pile geometry leaves every position unchanged.
+    const samePile = resized && covered?.canvas.style.width && previous.side === layout.side &&
+      previous.left === layout.left && previous.top === layout.top
+    if (samePile && !shown.length) return
+    const changed: Tile[] = []
+    for (const id of ids ?? nodes.keys()) {
       const tile = pile.tiles[id]!, node = nodes.get(id)!
+      if (covered && !resized) {
+        // A tide change affects labels even when the covered artwork stays the same.
+        const under = pile.lying.has(id) && !pile.isOpen(tile)
+        if (under !== node.classList.contains('covered') || (under && (!ids || tile.wrap !== node.dataset['wrap']))) changed.push(tile)
+      }
       const secret = pile.isSecret(tile)
       if (node.classList.contains('secret') && !secret && !calm()) node.firstElementChild!.animate([{ transform: 'rotateY(90deg)' }, { transform: 'scale(1.12)' }, { transform: 'none' }], { duration: 340 })
       node.classList.toggle('secret', secret)
@@ -208,13 +256,39 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
       if (id === gilded && !secret) label = 'Golden ' + label
       if (node.getAttribute('aria-label') !== label) node.setAttribute('aria-label', label)
     }
+    if (resized) {
+      if (!samePile) paintCovered()
+    } else if (ids && changed.length) {
+      // The newly playable buttons already cover their old shaded faces. Let the
+      // pick reach the screen before repainting the layer underneath them.
+      const layer = covered
+      const pearl = !underPearl && chain === COMBO_MAX && leaving.size > 0 && changed.every(tile => pile.isOpen(tile))
+      if (pearl) underPearl = changed
+      requestAnimationFrame(() => setTimeout(() => {
+        if (pearl && underPearl !== changed) return
+        if (pearl) underPearl = undefined
+        if (layer === covered) paintCovered(changed.length > 4 ? undefined : changed)
+      }, pearl ? FLY_MS / 2 : 0))
+    } else if (changed.length) paintCovered()
     drawGull()
     drawTide()
     warnShelf()
   }
+  function paintCovered(changed?: Tile[]): void {
+    if (!covered) return
+    const { side, left, top } = layout
+    if (!covered.draw(pile, nodes, side, left, top, columns, rows, changed)) showButtons()
+  }
+  function showButtons(): void {
+    covered?.canvas.remove()
+    covered = undefined
+    table.classList.remove('batched')
+  }
   function warnShelf(): void {
     shelf.classList.toggle('danger', playing && pile.shelf.length >= pile.places - 2)
-    shelf.classList.toggle('last', playing && pile.shelf.length >= pile.places - 1)
+    const last = playing && pile.shelf.length === pile.places - 1
+    if (last && !shelf.classList.contains('last')) announce('One space left on the shelf.')
+    shelf.classList.toggle('last', last)
   }
   function dress(node: HTMLElement, tile: Tile): void {
     const was = node.dataset['wrap']
@@ -226,7 +300,7 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
     const art = tile.wrap && WRAP_ART[tile.wrap]
     if (art) face.append(picture(art, `wrap-art ${tile.wrap}`))
     if (!old) return
-    if (calm() || was === 'key') { old.remove(); return }
+    if (calm() || was === 'key' || (covered && node.classList.contains('covered') && !pile.isOpen(tile))) { old.remove(); return }
     // The lock waits for the key to arrive.
     void vanish(old, was === 'lock'
       ? [{ transform: 'none' }, { transform: 'rotate(-14deg) scale(1.15)', offset: 0.3 }, { transform: 'translateY(70%) rotate(30deg)', opacity: 0 }]
@@ -236,18 +310,24 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
   /** Sounds and light for what a move sets free. Call it before the tiles are drawn anew. */
   function release(freed: readonly Tile[], by: readonly Tile[]): void {
     const wrapOf = (t: Tile): string | undefined => nodes.get(t.id)?.dataset['wrap']
-    const middle = (t: Tile): Spot => middleOf(nodes.get(t.id)!)
+    const { left, top, side } = layout
+    const middle = (t: Tile): Spot => ({
+      x: left + (t.x + 1) * side / 2,
+      y: top + ((t.y + 1) / 2 - t.z * THICK) * side,
+    })
     if (freed.some((t) => wrapOf(t) === 'rope')) sound.cue('rope')
     const melted = freed.filter((t) => wrapOf(t) === 'ice')
     if (melted.length > 0) sound.cue('thaw')
-    for (const t of melted) { const at = middle(t); scene.burst(at.x, at.y, 8, 0.5) }
+    if (!calm()) for (const t of melted) { const at = middle(t); scene.burst(at.x, at.y, 8, 0.5) }
     const locks = freed.filter((t) => wrapOf(t) === 'lock')
     if (locks.length > 0) sound.cue('unlock')
     const key = by.find((t) => wrapOf(t) === 'key')
     if (!key || calm()) return
-    const from = middle(key)
-    for (const t of locks) {
-      const to = middle(t)
+    const source = nodes.get(key.id)!
+    const from = source.classList.contains('shelved') ? middleOf(source) : middle(key)
+    for (const lock of locks) {
+      if (scene.slowBoard && !pile.isOpen(lock)) continue
+      const to = middle(lock)
       const flying = picture(UI_URL.key, 'flying-key')
       overlay.append(flying)
       void vanish(flying, [{ transform: `translate(${from.x}px, ${from.y}px) scale(.7)` }, { transform: `translate(${(from.x + to.x) / 2}px, ${Math.min(from.y, to.y) - 60}px) scale(1.2) rotate(-40deg)`, offset: 0.5 }, { transform: `translate(${to.x}px, ${to.y}px) scale(.6) rotate(45deg)` }],
@@ -258,7 +338,7 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
     const { hasTide, isHigh, turnsIn } = pile
     if (water.hidden === hasTide) water.hidden = tideCount.hidden = !hasTide
     if (hasTide) {
-      const text = isHigh ? `Water falls in ${turnsIn}` : `High water in ${turnsIn}`
+      const text = `${isHigh ? 'Water falls' : 'High water'} in ${plural(turnsIn, 'move')}`
       if (tideText.textContent !== text) tideText.textContent = text
     }
     water.classList.toggle('high', isHigh)
@@ -271,11 +351,12 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
     const sitting = slot.querySelector('.gull')
     if (pile.gull > 0) {
       const label = `The gull leaves after ${plural(pile.gull, 'more set')}`
+      const count = `Gull flies in ${plural(pile.gull, 'set')}`
       if (sitting) {
         if (sitting.ariaLabel === label) return
         sitting.setAttribute('aria-label', label)
-        sitting.querySelector('b')!.textContent = String(pile.gull)
-      } else slot.append(h('span', { class: 'gull', role: 'img', 'aria-label': label }, sprite('gull', 56), h('b', { class: 'helper-count', text: String(pile.gull) })))
+        sitting.querySelector('b')!.textContent = count
+      } else slot.append(h('span', { class: 'gull', role: 'img', 'aria-label': label }, sprite('gull', 56), h('b', { class: 'helper-count', text: count })))
     } else if (sitting) {
       sitting.remove()
       if (!playing || calm()) return
@@ -296,6 +377,8 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
   let closeOffer: (() => void) | undefined
   function stop(): void {
     closeOffer?.()
+    underPearl = undefined
+    table.classList.remove('shelf-full')
     coach.show()
     daily = false
     round++
@@ -306,16 +389,45 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
     overlay.replaceChildren()
   }
 
+  async function fetchFace(name: string, url: string): Promise<void> {
+    // Only the shaded layer needs a small decoded copy. Buttons keep the original art.
+    const small = name !== GIFT && !name.startsWith('wrap:') && typeof createImageBitmap === 'function'
+    // Decode from the cached file. Resizing an image element can block the UI during onload.
+    const [image, face] = await Promise.all([loadImage(url), small && hold(url).then((file) => createImageBitmap(file, { resizeWidth: 120, resizeQuality: 'medium' })).catch(() => undefined)])
+    pictures.set(name, face || image)
+  }
+
   /** Fetches every picture of a level. It must be done before `start`, so no tile is ever blank. */
-  const fetchFaces = async (next: Level): Promise<void> => {
+  const fetchFaces = async (next: Pick<Level, 'tiles'>): Promise<void> => {
+    // Include secondary sounds so the first unlock or gift doesn't synthesize audio on pointerdown.
+    const sounds = new Set(['bench'])
+    // The restored landmark answers as the board leaves. Prepare its voice with the tiles.
+    if (route(progress).island === PINEWOOD) sounds.add(PINEWOOD.landmarks[progress.place]!.sound)
+    else if (progress.place === 3) sounds.add('teacup')
+    for (const tile of next.tiles) {
+      if (tile.wrap === 'key') sounds.add('hinge')
+      if (tile.kind === GIFT) sounds.add('crate')
+      sounds.add(tile.kind === GIFT ? 'bell' : tile.kind)
+    }
+    sound.prepare([...sounds])
     const { wish } = progress
-    const urls = new Set(next.tiles.map((t) => faceOf(t.kind)))
+    const urls = new Map(next.tiles.map((t) => [t.kind, faceOf(t.kind)]))
     for (const tile of next.tiles) {
       const art = tile.wrap && WRAP_ART[tile.wrap]
-      if (art) urls.add(art)
+      if (art) urls.set('wrap:' + tile.wrap, art)
     }
-    if (wish) urls.add(portraitUrl(wish.who)).add(findUrl(wish.find))
-    await Promise.all([...urls].map(loadImage))
+    // Creating every blob URL at once can block WebView for a quarter of a second.
+    const pending: Promise<unknown>[] = []
+    if (wish) pending.push(loadImage(portraitUrl(wish.who)), loadImage(findUrl(wish.find)))
+    for (const [name, url] of urls) {
+      if (pictures.has(name)) continue
+      pending.push(fetchFace(name, url))
+      if (pending.length >= 4) {
+        await Promise.all(pending)
+        pending.length = 0
+      }
+    }
+    await Promise.all(pending)
   }
   /** The picture is unpacked together with its tile. Otherwise a slow phone shows blank tiles first and paints them all twice. */
   function faceFor({ kind }: Tile): HTMLImageElement {
@@ -331,15 +443,18 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
 
   function prepareLevel(next: Level, saved: Game | null): void {
     level = next
-    place = PLACES[progress.place]!
+    const active = route(progress)
+    place = active.island.places[progress.place]!
     mood = moodOf(level.level)
-    const look = looksOf(chapterOf(level.level)).fresh
+    const look = active.fresh
     board.dataset['season'] = look
     root.dataset['sky'] = look
-    sound.score(look, mood === 'normal' ? 'level' : 'hard', progress.told['hilda'] === 3)
-    sound.visit(place.x * WORLD.width, place.y * WORLD.height)
+    sound.score(look, mood === 'normal' ? 'level' : 'hard', progress.told['hilda'] === 3, active.island === PINEWOOD)
+    sound.visit(place.x * WORLD.width, place.y * WORLD.height, scene.island === PINEWOOD)
     pile = saved ? Pile.restore(saved.pile) : new Pile(level)
-    gilded = level.level % 7 === 0 ? (level.level * 37 + 5) % pile.tiles.length : -1
+    // Keep room for the counter even after the last shore tile is picked.
+    shelf.classList.toggle('has-tide', pile.tide > 0)
+    gilded = level.level % GILDED_EVERY === 0 ? (level.level * 37 + 5) % pile.tiles.length : -1
     shown = [...pile.shelf]
     leaving.clear()
     columns = Math.max(...pile.tiles.map((t) => t.x + 2)) / 2
@@ -348,8 +463,12 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
     made = landed = saved?.landed ?? 0
     earned = saved?.earned ?? 0
     rescues = saved?.rescues ?? 0
+    rescuePicks = []
     helped = saved?.helped ?? false
     chain = chainUntil = 0
+    nodes = new Map(pile.tiles.filter((t) => pile.lying.has(t.id) || shown.includes(t)).map((tile) => [tile.id, h('button', { type: 'button', class: 'tile', 'data-id': tile.id }, h('span', { class: 'face' }, faceFor(tile)))]))
+    for (const [id, node] of nodes) mark(node, pile.tiles[id]!)
+    nodes.get(gilded)?.classList.add('gilded')
   }
   function drawLevel(): void {
     table.classList.remove('gone')
@@ -357,65 +476,92 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
     if (daily) title.replaceChildren(h('b', { text: 'Daily' }), h('small', { text: new Date(progress.daily.day).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }) }))
     else title.replaceChildren(h('b', { text: place.name }), h('small', {}, h('span', { class: 'level-word', text: 'Level ' }), String(level.level), MOOD_NAME[mood] ? h('span', { class: `mood ${mood}`, text: MOOD_NAME[mood] }) : null))
     drawPurse()
-    sound.prepare([...new Set(pile.tiles.map((t) => t.kind).filter((k) => k !== GIFT))])
     for (let i = 0; i < landed; i++) scene.settle(scene.spot(place, i, sets), place.size * BLOOM)
-    nodes = new Map(pile.tiles.filter((t) => pile.lying.has(t.id) || shown.includes(t)).map((tile) => [tile.id, h('button', { type: 'button', class: 'tile', 'data-id': tile.id }, h('span', { class: 'face' }, faceFor(tile)))]))
-    for (const [id, node] of nodes) mark(node, pile.tiles[id]!)
-    nodes.get(gilded)?.classList.add('gilded')
-    table.replaceChildren(...nodes.values(), water, tideCount)
+    // Measure the board without laying out a second, unpositioned pile.
+    table.replaceChildren()
+    covered = base.naturalWidth && pile.rest().length >= LARGE ? new Covered(pile, base, pictures) : undefined
+    table.classList.toggle('batched', !!covered)
+    covered?.canvas.addEventListener('contextlost', event => {
+      if (event.target === covered?.canvas) showButtons()
+    })
     chip.element.disabled = daily
     if (daily) chip.element.hidden = true
     else chip.draw()
     buttons.clear()
     for (const name of daily ? [] : helpersAt(level.level)) {
       const helper = HELPERS[name]
-      buttons.set(name, h('button', { type: 'button', class: `helper ${name}`, onclick: () => useHelper(name) },
+      // Repeated taps on the last free use must not silently cross into spending coins.
+      let paidAfter = 0
+      buttons.set(name, h('button', { type: 'button', class: `helper ${name}`, onclick: (event: MouseEvent) => {
+        if (progress.helpers[name] === 0 && event.timeStamp < paidAfter) return
+        if (progress.helpers[name] === 1) paidAfter = event.timeStamp + 500
+        useHelper(name)
+      } },
         icon(name), h('span', { class: 'helper-name', text: helper.name }), h('b', { class: 'helper-count' })))
     }
     helperRow.replaceChildren(...buttons.values())
     if (daily) helperRow.append(h('span', { class: 'daily-goal', text: '10 points per free space after each set' }))
     drawHelpers()
   }
-  function dropLayers(mine: number): number {
+  async function dropLayers(mine: number): Promise<void> {
+    // Wait for the actual animation before enabling taps, even on a slow first frame.
+    const drop = (node: HTMLElement, delay: number, duration = 235): Promise<Animation> =>
+      node.animate([{ translate: '0 -28vh', opacity: 0 }, { translate: '0 5px', opacity: 1, offset: 0.75 }, { translate: 'none', opacity: 1 }],
+        { duration, delay, fill: 'backwards', easing: 'cubic-bezier(.3,.7,.4,1)' }).finished
+    // On a slow board move the deal once instead of animating dozens of layers.
+    if (covered && scene.slowBoard) {
+      setTimeout(() => { if (mine === round) sound.cue('place') }, 260)
+      await Promise.allSettled([drop(table, 0, 350)])
+      return
+    }
     const layers = Math.max(...pile.tiles.map((t) => t.z)) + 1
-    const pause = Math.min(135, 480 / layers)
-    const lift = innerHeight * .42
-    const lying = pile.rest()
-    const fall = (tile: Tile): void => {
-      const node = nodes.get(tile.id)!
-      node.classList.remove('to-come')
-      if (calm()) return
-      node.firstElementChild!.animate([{ transform: `translateY(-${lift}px) rotate(${(tile.id % 5) * 8 - 16}deg)`, opacity: 0 }, { transform: 'translateY(6px)', opacity: 1, offset: 0.75 }, { transform: 'none', opacity: 1 }],
-        { duration: 305, delay: (tile.x + tile.y) * 5, fill: 'backwards', easing: 'cubic-bezier(.3,.7,.4,1)' })
-    }
-    // A slow phone paints each tile for 8 ms. If it gets them all at once, the box stays empty for a second.
-    for (const tile of lying) nodes.get(tile.id)!.classList.add('to-come')
+    const pause = Math.min(100, 280 / layers)
+    const drops = pile.rest().filter(tile => !covered || pile.isOpen(tile))
+      .map(tile => drop(nodes.get(tile.id)!, tile.z * pause + (tile.x + tile.y) * 3))
+    if (covered) drops.push(drop(covered.canvas, 0))
     for (let z = 0; z < layers; z++) {
-      const drop = (): void => { if (mine === round) lying.filter((t) => t.z === z).forEach(fall) }
-      if (z === 0) drop()
-      else setTimeout(drop, z * pause)
-      setTimeout(() => { if (mine === round) sound.cue('place') }, 230 + z * pause)
+      setTimeout(() => { if (mine === round) sound.cue('place') }, 180 + z * pause)
     }
-    return 305 + (layers - 1) * pause + Math.max(0, ...lying.map(t => (t.x + t.y) * 5))
+    await Promise.allSettled(drops)
   }
   async function start(next: Level, saved: Game | null, challenge: boolean): Promise<void> {
     stop()
     daily = challenge
     const mine = round
     prepareLevel(next, saved)
-    drawLevel()
-    resize(850)
-    keep()
-    if (!calm()) {
-      await wait(dropLayers(mine))
+    // Separate button creation from sizing and painting the next pile.
+    if (scene.slowBoard && root.classList.contains('won')) {
+      await new Promise<void>(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)))
       if (mine !== round) return
     }
+    drawLevel()
+    resize(scene.slowBoard && covered ? 0 : 850)
+    keep()
+    // Let the tray and island reach the screen before compositing a large deal.
+    if (covered) {
+      await new Promise<void>(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)))
+      if (mine !== round) return
+    }
+    if (covered) table.append(covered.canvas)
+    // Without the deal the tiles appear at once, when the whole pile has been painted. Until then a touch could not be answered.
+    const top = pile.rest().find((tile) => pile.isOpen(tile) && !pile.isSecret(tile))
+    const visible = calm() && top && onScreen(nodes.get(top.id)!.querySelector('img')!)
+    table.append(...nodes.values(), water, tideCount)
+    await (calm() ? visible : dropLayers(mine))
+    if (mine !== round) return
     // A saved full shelf goes straight to the rescue choices.
     if (pile.full) { void lose(); return }
+    // Prepare the actual counter image before the first x5 pick, without
+    // holding up play. The usual sprite still works if the crop isn't ready.
+    if (!daily && !pearlIcon && heldUrl('frame:pearl')) {
+      const icon = picture('frame:pearl', 'sprite')
+      icon.width = 24
+      void icon.decode().then(() => { pearlIcon = icon }).catch(() => {})
+    }
     setPlaying(true)
     warnShelf()
     drawHelpers()
-    introduce()
+    if (!lastSpaceTip()) introduce()
     coach.wake()
     stirred()
   }
@@ -471,7 +617,8 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
       else coach.suggest('covered')
     }
     if (!calm()) {
-      nodes.get(tile.id)?.firstElementChild?.animate([{ transform: 'none' }, { transform: 'translateX(-5px)' }, { transform: 'translateX(5px)' }, { transform: 'none' }], { duration: 200 })
+      const target = covered && !pile.isOpen(tile) ? covered.canvas : nodes.get(tile.id)?.firstElementChild
+      target?.animate([{ transform: 'none' }, { transform: 'translateX(-5px)' }, { transform: 'translateX(5px)' }, { transform: 'none' }], { duration: 200 })
       for (const b of blockers) nodes.get(b.id)?.firstElementChild?.animate([{ transform: 'none', filter: 'none' }, { transform: 'translateY(-9px)', filter: 'brightness(1.2)' }, { transform: 'none', filter: 'none' }], { duration: 380 })
     }
     stirred()
@@ -488,17 +635,38 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
     if (buttons.has('magnet') && pile.shelf.filter((t) => t.kind === kind).length === 2) {
       coach.suggest('magnet', MAGNET_TIP, buttons.get('magnet'), 'magnet-pair')
     }
-    if (pile.shelf.length === pile.places - 2) coach.suggest('shelf', 'Two spaces left. Look for a pair!', null, 'tight')
+    if (pile.shelf.length === pile.places - 2) coach.suggest('shelf', 'Two spaces left. Plan your next set.', null, 'tight')
+  }
+  function lastSpaceTip(): boolean {
+    if (daily || !progress.settings.tips || pile.shelf.length !== pile.places - 1) return false
+    const held = countKinds(pile.shelf)
+    const match = pile.free().some((tile) => held.get(tile.kind) === SET - 1)
+    const free = (name: Helper): boolean => progress.helpers[name] > 0 && buttons.get(name)?.disabled === false
+    const tip = match ? 'One space left. Complete a set!'
+      : free('magnet') ? 'No match fits. Use a free Magnet.'
+      : free('undo') ? 'No match fits. Try a free Undo.'
+      : free('shuffle') ? 'No match fits. Try a free Shuffle.'
+      : [...buttons.values()].some((button) => !button.disabled) ? 'No match fits. Check helper prices.'
+      : 'No match fits. The next pick fills the shelf.'
+    coach.show('shelf', tip)
+    return true
   }
   function tap(tile: Tile): void {
     if (!playing || shown.includes(tile)) return
+    // A quick second pick can move a newly uncovered tile before the deferred
+    // update. Clear its old shadow before it leaves the pile.
+    if (underPearl) {
+      paintCovered(underPearl)
+      underPearl = undefined
+    }
     coach.clearLight()
     coach.wake()
     const lastPlace = pile.shelf.length === pile.places - 1
     const result = pile.pick(tile)
     if (!result.ok) { reject(tile, result.blockers); return }
+    if (rescuePicks.length && rescuePicks.shift() !== tile.id) rescuePicks = []
     scene.tileTapped()
-    if (!calm()) nodes.get(tile.id)?.firstElementChild?.animate([
+    if (!calm() && !scene.slowBoard) nodes.get(tile.id)?.firstElementChild?.animate([
       { transform: 'scale(.9)' }, { transform: 'translateY(-8%) scale(1.07)', offset: .42 }, { transform: 'none' },
     ], { duration: FLY_MS, easing: 'ease-out' })
     const last = shown.findLastIndex((t) => t.kind === tile.kind && !leaving.has(t))
@@ -506,11 +674,19 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
     release(result.loosened, [tile])
     if (result.matched.length > 0) matched(result.matched, tile, lastPlace)
     else shelfTip(tile.kind)
-    after()
+    // Only the shelf, uncovered tiles, released wraps and the changing shore can change on a pick.
+    const changed = new Set(shown.map(t => t.id))
+    for (const t of result.loosened) changed.add(t.id)
+    const tideChanged = wasHigh !== pile.isHigh
+    for (const t of pile.rest()) {
+      if ((pile.isOpen(t) && nodes.get(t.id)!.disabled) || (tideChanged && t.y >= pile.shore)) changed.add(t.id)
+    }
+    after(changed)
   }
-  function after(): void {
-    arrange()
+  function after(changed?: Iterable<number>): void {
+    arrange(false, changed)
     drawHelpers()
+    lastSpaceTip()
     stirred()
     if (pile.won) {
       won({ level: level.level, earned, helped, finished: finish() }, daily)
@@ -612,10 +788,18 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
     earned += times
     for (const t of tiles) leaving.add(t)
     sound.deliver(last.kind === GIFT ? 'bell' : last.kind, chain - 1, pile.setsLeft)
-    if (!finale && !bonus) comboTip(multiplier)
+    const tip = !finale && !bonus
+    const pearlTip = tip && multiplier === COMBO_MAX
+    const remaining = pile.lying.size
+    if (tip && !pearlTip) comboTip(multiplier)
     drawCombo(multiplier)
     buzz(chain > 2 ? 'combo' : 'set')
-    setTimeout(() => { if (mine === round) void clear(tiles, times, { wished, finale, gift }) }, FLY_MS)
+    setTimeout(() => {
+      if (mine !== round) return
+      // Show the pearl count immediately, but lay out the lesson after the tile lands.
+      if (pearlTip && playing && readingAt === null && pile.lying.size === remaining) comboTip(multiplier)
+      void clear(tiles, times, { wished, finale, gift })
+    }, FLY_MS)
     if (mends) mending = wait(FLY_MS + 420).then(() => (mine === round ? mend(last.kind) : undefined))
     else if (!bonus && !gift && pile.setsLeft === NEARLY && sets > 2 * NEARLY) pop(`Only ${NEARLY} sets left!`, centreOf(layout.places[3]!), 'big')
   }
@@ -626,7 +810,7 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
     chainUntil = Infinity
     clearTimeout(chainTimer)
     combo.hidden = true
-    await showMended(root, kind, `${all} of ${FINDS.length} finds mended`, stage)
+    await showMended(root, kind, `${all} of ${FINDS.length} finds mended`, stage, scene.slowBoard)
     if (mine !== round) return
     chainUntil = (readingAt ?? performance.now()) + COMBO_MS
     if (playing) drawCombo(Math.min(COMBO_MAX, chain))
@@ -639,6 +823,8 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
     const boxes = tiles.map((t) => layout.places[Math.min(shown.indexOf(t), SHELF - 1)]!)
     const at = centreOf(boxes[1]!)
     const party = finale && !daily && level.level % CHAPTER === 0
+    // On a slow board the flash replaces three overlapping exit animations.
+    const clearAtOnce = calm() || (scene.slowBoard && !finale)
     if (!calm()) {
       const flash = h('span', { class: 'match-flash', style: `left:${at.x}px;top:${at.y}px` })
       overlay.append(flash)
@@ -655,7 +841,7 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
       const node = nodes.get(t.id)!
       nodes.delete(t.id)
       node.inert = true
-      if (calm()) { node.remove(); return }
+      if (clearAtOnce) { node.remove(); return }
       node.classList.add('matching')
       const pull = at.x - centreOf(boxes[i]!).x
       const small = (boxes[i]!.width - 4) / layout.side
@@ -670,20 +856,30 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
     if (!calm()) await wait(party ? 440 : 155)
     if (mine !== round) return
     if (party) scene.burst(at.x, at.y - 14, 42, 1.6)
+    // Measure both destinations before adding the reward elements.
+    const target = wished && !calm() ? middleOf(chip.element) : at
+    // Two sets can finish on consecutive taps. Keep the last flight before
+    // the first pearl out of the frame that introduces the pearl counter.
+    const directReward = clearAtOnce || (!finale && chain === COMBO_MAX - 1)
+    if (!daily) {
+      const landed = (): void => { if (mine === round && !pile.won) drawPurse() }
+      if (directReward) landed()
+      else void flyCoins(at, purse, party ? 3 : 1, stage, landed)
+    }
     if (!gift) pop(`+${times}`, at)
-    coach.react(finale)
-    if (!daily) void flyCoins(at, purse, party ? 3 : 1, stage, () => { if (mine === round && !pile.won) drawPurse() })
-    if (wished) void shine(at, middleOf(chip.element)).then(() => {
+    coach.react(finale, !directReward)
+    if (wished) void shine(at, target).then(() => {
       if (mine !== round) return
       chip.draw(wished)
       chip.bump()
       if (!isGranted(wished)) {
-        if (playing && wished.made === wished.sets - 1) coach.suggest('wish', wishTip(wished), chip.element, 'wish-progress')
+        if (playing && pile.shelf.length < pile.places - 2 && wished.made === wished.sets - 1) coach.suggest('wish', wishTip(wished), chip.element, 'wish-progress')
         return
       }
       for (const [id, node] of nodes) mark(node, pile.tiles[id]!)
+      paintCovered()
       sound.cue('reveal')
-      if (playing && progress.settings.tips) coach.show('wish', wishTip(wished))
+      if (playing && pile.shelf.length < pile.places - 2 && progress.settings.tips) coach.show('wish', wishTip(wished))
     })
     if (gift) openGift(at, gift)
     const spot = scene.spot(place, landed++, sets)
@@ -732,8 +928,8 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
     if (times < 2) return
     const pearls = times === COMBO_MAX
     combo.classList.toggle('treasure', pearls)
-    combo.replaceChildren(h('b', { text: `x${times}` }), ...(pearls ? [sprite('pearl', 24)] : []), h('span', { text: pearls ? `${progress.pearls || 3}/3` : CHEERS[times]! }), h('i', { style: `animation-duration:${COMBO_MS}ms` }))
-    if (!calm()) combo.animate([{ transform: 'scale(.94)' }, { transform: 'none' }], { duration: 150 })
+    combo.replaceChildren(h('b', { text: `x${times}` }), ...(pearls ? [pearlIcon ?? sprite('pearl', 24)] : []), h('span', { text: pearls ? `${progress.pearls || 3}/3` : CHEERS[times]! }), h('i', { style: `animation-duration:${COMBO_MS}ms` }))
+    if (!calm() && !scene.slowBoard) combo.animate([{ transform: 'scale(.94)' }, { transform: 'none' }], { duration: 150 })
     if (readingAt === null) chainTimer = setTimeout(() => { combo.hidden = true }, COMBO_MS)
   }
   /** Freeze the actual deadline as well as the visible bar while the player reads. */
@@ -761,17 +957,18 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
 
   function shuffle(): void {
     pile.shuffle(Math.random)
-    sound.cue('undo')
+    sound.cue('shuffle')
     for (const t of pile.rest()) {
       const node = nodes.get(t.id)!
       mark(node, t)
       node.querySelector('img')!.src = heldUrl(faceOf(t.kind))!
-      if (!calm()) node.firstElementChild!.animate([{ transform: 'rotateY(90deg) scale(.9)' }, { transform: 'none' }], { duration: 210 })
+      if (!calm() && (!covered || pile.isOpen(t))) node.firstElementChild!.animate([{ transform: 'rotateY(90deg) scale(.9)' }, { transform: 'none' }], { duration: 210 })
     }
   }
   function useHelper(name: Helper): void {
-    if (!playing) return
+    if (!playing || (name === 'shuffle' && !canShuffle())) return
     coach.show()
+    rescuePicks = []
     helped = true
     if (progress.helpers[name] > 0) progress.helpers[name]--
     else if (progress.coins >= HELPERS[name].price) { progress.coins -= HELPERS[name].price; drawPurse() } else return
@@ -793,6 +990,9 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
     const mine = round
     setPlaying(false)
     stopCoaching()
+    clearTimeout(chainTimer)
+    combo.hidden = true
+    coach.show()
     await wait(420)
     if (mine !== round) return
     sound.cue('lost')
@@ -802,6 +1002,7 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
     drawHelpers()
     const left = pile.setsLeft
     if (daily) {
+      coach.show()
       showCard(ending, 'Daily challenge', calm(), h('h2', { text: 'The shelf is full' }),
         h('p', { text: `${plural(left, 'set')} left. Try the same board again for free.` }),
         wideButton('Try again', 'primary', () => lost(true)), wideButton('To my island', 'plain', goHome))
@@ -810,25 +1011,36 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
     offerRescue(left)
   }
   function offerRescue(left: number): void {
+    const plan = pile.rescuePlan()
     const price = rescuePrice(level.level, rescues)
-    const canRescue = (): boolean => progress.coins >= price
+    const canRescue = (): boolean => !!plan && progress.coins >= price
     const tip = price ? 'Check the price or retry for free.' : 'Put three back for free this time!'
-    const eligible = !daily && price > 0 && rescues === (rescuePrice(level.level, 0) === 0 ? 1 : 0)
+    const eligible = !!plan && !daily && price > 0 && rescues === (rescuePrice(level.level, 0) === 0 ? 1 : 0)
     const adAllowed = eligible && level.level > 10
-    coach.suggest('rescue', eligible && platform.state.status === 'owned' ? 'Put three back for free this time!'
-      : canRescue() ? tip : 'Try again for free. Look for pairs!')
+    if (plan) coach.suggest('rescue', eligible && platform.state.status === 'owned' ? 'Put three back for free this time!'
+      : canRescue() ? tip : 'Try again for free. Your finds are safe.')
     const mine = round
     let busy = false
     const retry = wideButton('Try again for free', canRescue() ? 'plain' : 'primary', () => {
       closeOffer?.()
       lost(false)
     })
+    const cost = price ? h('span', { class: 'goods rescue-price' }, coin(), `${price} coins`) : null
     const pay = h('button', { type: 'button', class: 'plank primary', onclick: () => {
-      if (!busy && canRescue() && !pay.hidden) rescue(price)
-    } }, h('span', { text: price ? 'Put three back' : 'Put three back for free' }),
-    price ? h('span', { class: 'goods' }, coin(), String(price)) : null)
+      if (busy || !canRescue() || pay.hidden) return
+      if (cost) {
+        const card = pay.closest('.end-card')!.getBoundingClientRect()
+        const label = cost.getBoundingClientRect()
+        if (!label.width || label.top < Math.max(0, card.top) || label.bottom > Math.min(innerHeight, card.bottom) ||
+          label.left < Math.max(0, card.left) || label.right > Math.min(innerWidth, card.right)) {
+          cost.scrollIntoView({ block: 'center', inline: 'nearest' })
+          return
+        }
+      }
+      if (plan) rescue(price, plan)
+    } }, h('span', { text: price ? 'Put three back' : 'Put three back for free' }), cost)
     const free = wideButton('Put three back for free', 'primary', () => {
-      if (!busy && eligible && platform.state.status === 'owned') rescue(0)
+      if (!busy && eligible && platform.state.status === 'owned' && plan) rescue(0, plan)
     })
     const watch = wideButton('Watch an ad to put three back', 'plain', async () => {
       if (!adAllowed || busy || watch.hidden || !platform.state.ready) return
@@ -837,24 +1049,32 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
       const outcome = await platform.requestReward({ started: () => sound.suspend('ad'), ended: () => sound.release('ad') })
       if (mine !== round || !retry.isConnected) return
       busy = false
-      if (outcome === 'granted') rescue(0)
+      if (outcome === 'granted' && plan) rescue(0, plan)
       else draw()
     })
+    const shortage = h('p', { class: 'rescue-shortage' })
     function draw(): void {
       const owned = eligible && platform.state.status === 'owned'
       free.hidden = !owned
       pay.hidden = !canRescue() || owned
+      shortage.hidden = !plan || owned || canRescue()
+      if (!shortage.hidden) shortage.textContent = `You need ${plural(price - progress.coins, 'more coin')} for a rescue.`
       watch.hidden = !adAllowed || !platform.state.ready || busy
       retry.disabled = pay.disabled = free.disabled = busy
       retry.classList.toggle('primary', !canRescue() && !owned)
       retry.classList.toggle('plain', canRescue() || owned)
+      fitRescue()
     }
     draw()
+    table.classList.add('shelf-full')
     showCard(ending, 'The shelf is full', calm(),
       h('h2', { text: left <= 5 ? 'So close!' : 'The shelf is full' }),
       h('p', { text: (left <= 5 ? 'Only ' : '') + plural(left, 'set') + ' left.' }),
-      free, pay, watch, retry)
-    if (price > 0) {
+      plan ? null : h('p', { text: 'No rescue can make a set.' }),
+      shortage, free, pay, watch,
+      h('p', { text: progress.records.streak ? 'Retry ends your streak. Keep coins and finds.' : 'Keep coins and finds on retry.' }), retry)
+    fitRescue()
+    if (plan && price > 0) {
       const unsubscribe = platform.observe(draw)
       closeOffer = () => {
         unsubscribe()
@@ -864,15 +1084,18 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
       if (adAllowed) platform.action('prepare')
     }
   }
-  function rescue(price: number): void {
+  function rescue(price: number, { back, picks }: { back: Tile[]; picks: number[] }): void {
+    if (!pile.full) return
     closeOffer?.()
     rescues++
     helped = true
     progress.coins -= price
     drawPurse()
     ending.replaceChildren()
+    table.classList.remove('shelf-full')
     coach.show()
-    const back = pile.makeRoom(SET)
+    pile.putBack(back)
+    rescuePicks = picks
     shown = shown.filter((t) => !back.includes(t))
     setPlaying(true)
     sound.cue('undo')
@@ -890,6 +1113,8 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
     await mending
     if (mine !== round) return
     drawPurse(progress.coins - coins)
+    root.classList.toggle('quick-exit', pile.tiles.length >= LARGE || scene.slowBoard)
+    board.classList.toggle('quick-exit', scene.slowBoard)
     root.classList.add('won')
     scene.open(openings())
     combo.hidden = true
@@ -911,6 +1136,11 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
     const after = level.level <= COACHED ? 450 : hintAfter(level.level)
     stopCoaching()
     if (!playing || readingAt !== null || !progress.settings.tips) return
+    const next = rescuePicks[0]
+    if (next !== undefined) {
+      idle = setTimeout(() => guide.tap(nodes.get(next)!.getBoundingClientRect()), 450)
+      return
+    }
     if (after === null) {
       idle = setTimeout(() => {
         const topic = context()
@@ -930,19 +1160,30 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
   /** Where the island can be seen: beside or above the box, and after a win beside or above the card. */
   function openings(): Openings {
     const b = board.getBoundingClientRect(), y = title.getBoundingClientRect().bottom, won = root.classList.contains('won')
-    const hidden = won || root.classList.contains('home') ? null : { x: b.left + RIM, y: b.top + RIM, width: b.width - 2 * RIM, height: b.height - 2 * RIM }
-    if (innerWidth > innerHeight) return { open: { x: 0, y, width: b.left, height: (won ? innerHeight : shelf.getBoundingClientRect().top) - y }, hidden }
-    const below = won ? ending.querySelector('.end-card')?.getBoundingClientRect().top ?? innerHeight * ABOVE_CARD : b.top
-    return { open: { x: 0, y, width: innerWidth, height: Math.max(STRIP, below - y) }, hidden }
+    const home = root.classList.contains('home')
+    const hidden = won || home ? null : { x: b.left + RIM, y: b.top + RIM, width: b.width - 2 * RIM, height: b.height - 2 * RIM }
+    if (innerWidth > innerHeight) return { open: { x: 0, y, width: ending.querySelector<HTMLElement>('.end-card:has(.speaker)')?.getBoundingClientRect().left ?? b.left, height: (won ? innerHeight : shelf.getBoundingClientRect().top) - y }, hidden, home }
+    const below = won ? ending.querySelector<HTMLElement>('.end-card')?.offsetTop ?? innerHeight * ABOVE_CARD : b.top
+    return { open: { x: 0, y, width: innerWidth, height: Math.max(STRIP, below - y) }, hidden, home }
+  }
+  function frameSpeaker(): boolean {
+    const id = ending.querySelector<HTMLElement>('.end-card .speaker')?.dataset['person']
+    if (!id || scene.island === PINEWOOD) return false
+    const [x, y] = personOf(id).at
+    scene.look({ ...shareOf([x, y - 20]), size: 0.08 }, 0)
+    return true
   }
   function resize(ms = 0): void {
     scene.resize(openings())
-    if (root.classList.contains('home')) { scene.lookAtAll(ms); return }
-    if (root.classList.contains('won')) scene.lookAtAll(ms)
+    if (root.classList.contains('home')) { scene.lookAtAll(ms, progress.place); return }
+    if (frameSpeaker()) return
+    if (root.classList.contains('won') && (daily || level.level % CHAPTER === 0)) scene.lookAtAll(ms)
     else scene.look(place, ms)
+    // The win layout changes the tray size, but there are no tiles left to position.
+    if (root.classList.contains('won')) return
     table.classList.add('still')
     arrange(true)
-    if (playing && level.level <= COACHED) stirred()
+    if (playing && (level.level <= COACHED || rescuePicks.length)) stirred()
     requestAnimationFrame(() => table.classList.remove('still'))
   }
 
@@ -965,5 +1206,5 @@ export function createPlay({ root, scene, sound, platform, calm, progress, save,
   sizes.observe(board)
   sizes.observe(shelf)
 
-  return { cheer, reading, fetchFaces, start, stop, resize, frame: () => scene.open(openings()), drawPurse }
+  return { cheer, reading, fetchFaces, start, stop, resize, frame: () => { scene.open(openings()); frameSpeaker() }, drawPurse }
 }

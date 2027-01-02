@@ -38,5 +38,6 @@
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-l: env(safe-area-inset-left, 0px);
 }
-:root.large-text { font-size: 118.75%; }
+:root { --text-scale: 1; font-size: calc(100% * var(--text-scale)); }
+:root.large-text { --text-scale: 1.1875; }
 :root.high-contrast { --shell: #ffffff; --ink: #06191d; --ink-soft: #06191d; --line: #06191d; }

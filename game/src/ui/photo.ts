@@ -9,6 +9,7 @@ import { openSheet } from './sheet.ts'
 
 /** Panning and comparison only affect the preview. Exports keep the complete island. */
 export function openPhoto(scene: Scene, season: Look | undefined, gallery: (Look | undefined)[]): void {
+  const island = scene.island
   let index = gallery.indexOf(season)
   let pending = false
   let exporting = false
@@ -73,12 +74,22 @@ export function openPhoto(scene: Scene, season: Look | undefined, gallery: (Look
   })
   for (const [button, label] of [[fit, 'Fit'], [download, 'Save'], [share, 'Share']] as const) button.append(h('span', { text: label }))
   const actions = h('div', { class: 'photo-actions', hidden: true }, fit)
-  if (window.Cove) actions.append(download, share)
+  if (window.Cove) {
+    actions.append(download, share, h('small', { class: 'export-hint', text: 'Save and share the full island without the comparison.' }))
+  }
   const strip = h('div', { class: 'filmstrip', hidden: !many },
     tool('previous', 'Previous postcard', () => void show(-1)), album, tool('next', 'Next postcard', () => void show(1)))
-  openSheet({ title: title(), look: 'wide', content: [backdrop, stage, row, note, strip, actions], onClose: gestures.close })
+  // The fitted print can finish resizing after its frame. Rotation also changes the strip's scroll axis.
+  const layout = new ResizeObserver(() => {
+    if (!view.hidden) compare()
+    if (many) album.children[index]!.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  })
+  layout.observe(view)
+  layout.observe(album)
+  openSheet({ title: title(), look: 'wide', content: [backdrop, stage, row, note, strip, actions],
+    onClose: () => { layout.disconnect(); gestures.close() } })
   const sheet = view.closest('dialog')!
-  sheet.querySelector('.sheet-head')!.insertBefore(tool('expand', 'Hide controls', toggle), sheet.querySelector('.sheet-head .round'))
+  sheet.querySelector('.sheet-head')!.insertBefore(tool('view', 'Hide controls', toggle), sheet.querySelector('.sheet-head .round'))
   function compare(): void {
     const cut = 100 - Number(slider.value)
     const box = view.getBoundingClientRect()
@@ -91,10 +102,10 @@ export function openPhoto(scene: Scene, season: Look | undefined, gallery: (Look
   }
   async function thumbnails(): Promise<void> {
     for (const [i, canvas] of album.querySelectorAll('canvas').entries()) {
-      if (!album.isConnected) break
+      if (!album.isConnected || scene.island !== island) break
       const season = gallery[i]
       if (!season) continue
-      const image = await paintingOf(season)
+      const image = await paintingOf(season, island)
       try { canvas.getContext('2d')!.drawImage(image, 0, 0, 192, 108) } finally { image.close() }
     }
   }
@@ -112,7 +123,7 @@ export function openPhoto(scene: Scene, season: Look | undefined, gallery: (Look
     sheet.querySelector('h2')!.textContent = sheet.ariaLabel = photo.ariaLabel = title()
     const selected = album.children[index]!
     for (const item of album.children) item.setAttribute('aria-pressed', String(item === selected))
-    selected.scrollIntoView({ block: 'nearest', inline: 'center' })
+    selected.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     slider.value = many ? '75' : '100'
     compare()
     gestures.reset()
@@ -120,14 +131,14 @@ export function openPhoto(scene: Scene, season: Look | undefined, gallery: (Look
     note.textContent = 'Painting your postcard…'
     try {
       await scene.postcard(photo, gallery[index])
-      if (!view.isConnected) return
+      if (!view.isConnected || scene.island !== island) return
       backdrop.getContext('2d')!.drawImage(photo, 0, 0, 120, 68)
       if (!index && many) album.querySelector('canvas')!.getContext('2d')!.drawImage(photo, 0, 0, 192, 108)
       view.hidden = actions.hidden = false
       compare()
       note.textContent = ''
       if (before.hidden) {
-        const image = await paintingOf('grey')
+        const image = await paintingOf('grey', island)
         try {
           before.width = photo.width
           before.height = photo.height

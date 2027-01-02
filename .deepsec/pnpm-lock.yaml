@@ -27,7 +27,7 @@ overrides:
 
 patchedDependencies:
   '@vercel/sandbox@1.10.2': b2eadf81a33831783a8bb94b2ac3cf0cade66d3baeb79d310dcd040d161864b5
-  deepsec@*: b9fa2dd047d64b6798880404c83b6df14242108ccbaa0202514de9e016f71683
+  deepsec@*: d4fe437cdb8eb9ef3383fa1d05f9045c5cae88068486ce21a491f80b4c34524d
 
 importers:
 
@@ -35,7 +35,7 @@ importers:
     dependencies:
       deepsec:
         specifier: 2.3.16
-        version: 2.3.16(patch_hash=b9fa2dd047d64b6798880404c83b6df14242108ccbaa0202514de9e016f71683)(@anthropic-ai/sdk@0.135.0(zod@4.6.7))(@aws-sdk/credential-provider-node@3.972.84)(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@smithy/signature-v4@5.7.4)(ws@8.23.1)(zod@4.6.7)
+        version: 2.3.16(patch_hash=d4fe437cdb8eb9ef3383fa1d05f9045c5cae88068486ce21a491f80b4c34524d)(@anthropic-ai/sdk@0.135.0(zod@4.6.7))(@aws-sdk/credential-provider-node@3.972.84)(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@smithy/signature-v4@5.7.4)(ws@8.23.1)(zod@4.6.7)
 
 packages:
 
@@ -1907,7 +1907,7 @@ snapshots:
     dependencies:
       ms: 2.1.3
 
-  deepsec@2.3.16(patch_hash=b9fa2dd047d64b6798880404c83b6df14242108ccbaa0202514de9e016f71683)(@anthropic-ai/sdk@0.135.0(zod@4.6.7))(@aws-sdk/credential-provider-node@3.972.84)(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@smithy/signature-v4@5.7.4)(ws@8.23.1)(zod@4.6.7):
+  deepsec@2.3.16(patch_hash=d4fe437cdb8eb9ef3383fa1d05f9045c5cae88068486ce21a491f80b4c34524d)(@anthropic-ai/sdk@0.135.0(zod@4.6.7))(@aws-sdk/credential-provider-node@3.972.84)(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@smithy/signature-v4@5.7.4)(ws@8.23.1)(zod@4.6.7):
     dependencies:
       '@anthropic-ai/claude-agent-sdk': 0.3.332(@anthropic-ai/sdk@0.135.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(zod@4.6.7)
       '@earendil-works/pi-coding-agent': 1.5.0(@aws-sdk/credential-provider-node@3.972.84)(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@smithy/signature-v4@5.7.4)(ws@8.23.1)(zod@4.6.7)

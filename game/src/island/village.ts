@@ -25,13 +25,13 @@ export function poseOf(id: string, t: number): number | undefined {
 
 type Restored = (x: number, y: number) => boolean
 
-function neighbours(pen: Pen, atlas: CanvasImageSource, winter: boolean, t: number, restored: Restored): void {
+function neighbours(pen: Pen, atlas: CanvasImageSource, winter: boolean, t: number, restored: Restored, fishing: boolean): void {
   const person = (pose: number, x: number, y: number, w: number): void => {
     const [sx, sy, sw, sh] = poseFrame(pose)
     const h = w * sh / sw
     pen.drawImage(atlas, sx, sy, sw, sh, x - w / 2, y - h, w, h)
   }
-  if (restored(465, 658)) {
+  if (fishing && restored(465, 658)) {
     const caught = t % 17 > 13
     person(caught ? 5 : 4, 362, 810, 64)
     pen.strokeStyle = '#b6faff90'
@@ -59,6 +59,36 @@ function garden(pen: Pen, draw: Draw, stories: number, t: number): void {
   }
 }
 
+/** A brief leap over the water, with a widening ripple after landing. */
+function leap(pen: Pen, t: number): void {
+  const phase = t % 19 - 12
+  if (phase < 0 || phase > 1.6) return
+  pen.save()
+  pen.translate(656, 814)
+  if (phase < .75) {
+    const u = phase / .75
+    pen.translate(54 * u, -100 * u * (1 - u))
+    pen.rotate(Math.atan2(200 * u - 100, 54))
+    pen.fillStyle = '#bcdadb'
+    pen.beginPath()
+    pen.ellipse(0, 0, 10, 4, 0, 0, 2 * Math.PI)
+    pen.moveTo(-7, 0)
+    pen.lineTo(-14, -5)
+    pen.lineTo(-14, 5)
+    pen.fill()
+    pen.fillStyle = '#17394c'
+    pen.fillRect(5, -2, 2, 2)
+  } else {
+    pen.globalAlpha = 1.6 - phase
+    pen.strokeStyle = '#e0ffff'
+    pen.lineWidth = 2
+    pen.beginPath()
+    pen.ellipse(54, 0, (phase - .75) * 32, (phase - .75) * 9, 0, 0, 2 * Math.PI)
+    pen.stroke()
+  }
+  pen.restore()
+}
+
 function lamps(pen: Pen, t: number, restored: Restored): void {
   for (const home of LANDMARKS) {
     const lamp = home.lights[0]
@@ -72,25 +102,30 @@ function lamps(pen: Pen, t: number, restored: Restored): void {
   }
 }
 
-export function life(pen: Pen, draw: Draw, atlas: CanvasImageSource, told: Stories, look: Look, t: number, restored: Restored): void {
+export function life(pen: Pen, draw: Draw, atlas: CanvasImageSource, told: Stories, look: Look, t: number, restored: Restored, rowing: boolean): void {
   const winter = look === 'winter' || look === 'aurora'
   const dark = look === 'night' || look === 'aurora'
-  neighbours(pen, atlas, winter, t, restored)
+  neighbours(pen, atlas, winter, t, restored, !told['otto'] && !rowing)
   if (told['viola']) garden(pen, draw, told['viola'], t)
   if (told['pip']) {
     const visit = Math.max(0, Math.sin(t * 0.55))
     draw('swallow', 380 + 76 * visit, 257 - 33 * visit - Math.sin(t * 8) * visit * 5, 23, -0.18 * visit)
   }
   if (told['bruno'] && told['bruno'] >= 2) {
+    pen.fillStyle = '#fff1cf'
+    pen.beginPath()
+    pen.arc(733, 538, 5, 0, Math.PI)
+    pen.fill()
     for (let i = 0; i < 4; i++) {
       const d = (t * 0.7 + i / 4) % 1
       pen.globalAlpha = 0.55 * (1 - d)
       pen.fillStyle = '#fff9ea'
       pen.beginPath()
-      pen.arc(733 + Math.sin(d * 7) * 4, 543 - d * 32, 2 + d * 4, 0, Math.PI * 2)
+      pen.arc(733 + Math.sin(d * 7) * 4, 538 - d * 32, 2 + d * 4, 0, Math.PI * 2)
       pen.fill()
     }
     pen.globalAlpha = 1
   }
+  if (!winter && t) leap(pen, t)
   if (dark) lamps(pen, t, restored)
 }

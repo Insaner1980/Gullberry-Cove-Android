@@ -2,11 +2,12 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { ATLAS_URL, hasFrame, LIFE_URL, NEIGHBOURS_URL, SAILS_URL, UI_URL, VOYAGE_URL } from '../src/art/assets.ts'
-import { RECORDINGS } from '../src/audio/audio.ts'
+import { LANDMARK_SOUNDS, RECORDINGS } from '../src/audio/audio.ts'
 import { hasFoley } from '../src/audio/foley.ts'
 import { VOICES } from '../src/audio/voices.ts'
 import { DECORATIONS, onLand, WILDLIFE, WORLD } from '../src/content/island.ts'
-import { LANDMARKS } from '../src/content/landmarks.ts'
+import { COVE, PINEWOOD } from '../src/content/archipelago.ts'
+import { LANDMARKS, landmarkAt, middleOf } from '../src/content/landmarks.ts'
 import { OBJECTS } from '../src/content/objects.ts'
 import { FAVOURS, PEOPLE } from '../src/content/people.ts'
 import { HAMMOCK, ISLES, LOOK_TEXT, MINIATURES, picturesOf, TREATS, VOYAGE_GIFTS, type Look } from '../src/content/seasons.ts'
@@ -18,6 +19,36 @@ const check = (ok: boolean, text: string): void => { if (!ok) problems.push(text
 const file = (path: string): boolean => existsSync(new URL(`../public/${path}`, import.meta.url))
 const words = (text: string): number => text.split(/\s+/).length
 
+function dimensions(url: string, width: number, height: number): void {
+  const data = readFileSync(new URL('../public/' + url, import.meta.url))
+  const format = data.toString('ascii', 12, 16)
+  const bits = data.readUInt32LE(21)
+  const [w, h] = format === 'VP8X' ? [1 + data.readUIntLE(24, 3), 1 + data.readUIntLE(27, 3)] :
+    format === 'VP8L' ? [1 + (bits & 16383), 1 + ((bits >>> 14) & 16383)] : [data.readUInt16LE(26), data.readUInt16LE(28)]
+  check(w === width && h === height, url + ' has incorrect dimensions')
+}
+const islands = [COVE, PINEWOOD]
+check(new Set(islands.map(island => island.id)).size === islands.length, 'Duplicate island')
+for (const island of islands) {
+  const { places, landmarks, id } = island
+  check(places.length === 10 && new Set(places.map(p => p.name)).size === 10, id + ' needs ten unique places')
+  check(new Set(landmarks.map(l => l.id)).size === landmarks.length, id + ' has duplicate landmarks')
+  check(file(island.chart) && file(island.rotor), id + ' needs chart and moving art')
+  for (const [i, p] of places.entries()) {
+    check(p.x > 0 && p.x < 1 && p.y > 0 && p.y < 1 && p.size > 0 && landmarks.some(l => l.place === i), p.name + ' is unreachable')
+  }
+  for (const l of landmarks) {
+    const [x,y,w,h] = l.area
+    check(x >= 0 && y >= 0 && w <= WORLD.width && h <= WORLD.height && x < w && y < h, l.name + ' invalid bounds')
+    check(landmarkAt(middleOf(l.area), landmarks) === l, l.name + ' invalid tap target')
+    check(l.sound in VOICES || hasFoley(l.sound) || LANDMARK_SOUNDS.some(name => name === l.sound), l.name + ' missing sound')
+  }
+  dimensions(island.grey, 2560, 1441)
+  dimensions(island.summer, 2560, 1441)
+  dimensions(island.life, 1024, 576)
+  dimensions(island.dye, 1280, 1080)
+}
+check(file(PINEWOOD.ferry), 'Missing ferry')
 const targets = { finds: [FINDS.length, 84], places: [PLACES.length, 10], looks: [Object.keys(LOOK_TEXT).length, 10], animals: [WILDLIFE.length, 20], islanders: [PEOPLE.length, 10], decorations: [TREATS.length, 55] }
 for (const [name, [have, want]] of Object.entries(targets)) check(have === want, `${name}: ${have} instead of ${want}`)
 

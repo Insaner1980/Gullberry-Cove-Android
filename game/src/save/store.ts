@@ -1,5 +1,5 @@
 import type { KeyValueStore } from '../platform/platform.ts'
-import { clean, freshProgress, VERSION, type Progress } from './progress.ts'
+import { clean, freshProgress, validStart, VERSION, type Progress } from './progress.ts'
 
 export const SAVE_KEY = 'finnvek.gullberryCove.save.v2'
 export const BACKUP_KEY = `${SAVE_KEY}.backup`
@@ -10,7 +10,7 @@ const PREVIOUS_KEY = 'finnvek.patchworkIsland.save.v2'
 const TRIAL_KEY = 'patchwork-island-trial'
 const BACKUP_EVERY = 10
 
-type Notice = 'restored' | 'future' | 'volatile'
+type Notice = 'ambiguous' | 'restored' | 'future' | 'volatile'
 
 function read(text: string | null): Progress | 'future' | undefined {
   if (!text) return undefined
@@ -33,6 +33,8 @@ export class Store {
   private writable = true
   private lastWritten: string | null = null
   private migrating = false
+  private upgrade = false
+  private legacy = false
 
   constructor(storage: KeyValueStore) {
     this.storage = storage
@@ -43,6 +45,25 @@ export class Store {
       const text = this.storage.get(SAVE_KEY)
       this.lastWritten = text
       let found = read(text)
+      if (text && found && found !== 'future') {
+        const raw = JSON.parse(text) as Partial<Progress>
+        this.upgrade = this.legacy = raw.version === 9
+        if (raw.version === VERSION && !validStart(raw.pinewoodStart, found.level)) {
+          const backup = this.storage.get(BACKUP_KEY)
+          const other = read(backup)
+          const source = backup && other && other !== 'future' ? JSON.parse(backup) as Partial<Progress> : null
+          if (source?.version === VERSION && source.level === found.level && validStart(source.pinewoodStart, found.level)) {
+            found.pinewoodStart = source.pinewoodStart
+            this.notice = 'restored'
+            this.upgrade = true
+          } else if (found.level > 100) {
+            // Neither the board nor its index identifies the island. Preserve both snapshots.
+            this.writable = false
+            this.notice = 'ambiguous'
+            return freshProgress()
+          } else this.upgrade = true
+        }
+      }
       if (!found) found = this.restore(this.storage.get(BACKUP_KEY))
       if (!found && text === null) {
         const previous = this.storage.get(PREVIOUS_KEY)
@@ -66,7 +87,16 @@ export class Store {
 
   private restore(text: string | null): ReturnType<typeof read> {
     const backup = read(text)
-    if (backup && backup !== 'future') this.notice = 'restored'
+    if (text && backup && backup !== 'future') {
+      const raw = JSON.parse(text) as Partial<Progress>
+      if (raw.version === VERSION && !validStart(raw.pinewoodStart, backup.level) && backup.level > 100) {
+        this.writable = false
+        this.notice = 'ambiguous'
+        return freshProgress()
+      }
+      this.upgrade = this.legacy = raw.version === 9
+      this.notice = 'restored'
+    }
     return backup
   }
 
@@ -80,18 +110,29 @@ export class Store {
   /** Called under the save lock at startup. A completed write always wins over a pending one. */
   recoverPending(): void {
     if (!this.writable) return
+    let text: string | null = null
+    let write = this.upgrade
     try {
-      const text = this.storage.get(PENDING_KEY)
-      if (!text) return
-      const pending = JSON.parse(text) as Partial<Progress> | null
-      if (pending?.version !== VERSION) return
-      if (pending.revision === this.progress.revision && Object.keys(this.progress).every((key) => Object.hasOwn(pending, key))) {
-        Object.assign(this.progress, clean(pending))
-        this.save()
-        if (!this.writable) { this.notice = 'volatile'; return }
-      }
-      if (this.storage.get(PENDING_KEY) === text) this.storage.set(PENDING_KEY, '')
-    } catch { /* Keep the primary save available even if recovery storage is blocked. */ }
+      text = this.storage.get(PENDING_KEY)
+      const pending = text ? JSON.parse(text) as Partial<Progress> | null : null
+      const legacy = pending?.version === 9 && this.legacy
+      if (pending && (legacy || pending.version === VERSION)) {
+        const complete = Object.keys(this.progress).every(key => (legacy && key === 'pinewoodStart') || Object.hasOwn(pending, key))
+        if (complete && pending.revision === this.progress.revision && Number.isSafeInteger(pending.level) && pending.level! > 0 &&
+          (legacy || validStart(pending.pinewoodStart, pending.level!))) {
+          Object.assign(this.progress, clean(pending))
+          write = true
+        }
+      } else text = null
+    } catch { text = null }
+    if (write) {
+      this.save()
+      if (!this.writable) { this.notice = 'volatile'; return }
+      this.upgrade = false
+    }
+    try {
+      if (text && this.storage.get(PENDING_KEY) === text) this.storage.set(PENDING_KEY, '')
+    } catch { /* The committed revision takes precedence next time. */ }
   }
 
   save(): void {
@@ -114,7 +155,7 @@ export class Store {
   }
   private backup(previous: string | null): void {
     let backup: string | null = null
-    if (this.migrating) backup = this.lastWritten
+    if (this.migrating || this.upgrade) backup = this.lastWritten
     else if (this.progress.revision % BACKUP_EVERY === 0 && typeof read(previous) === 'object') backup = previous
     this.migrating = false
     if (!backup) return
@@ -131,8 +172,7 @@ export class Store {
       const text = previous === undefined ? this.currentSave() : previous
       if (!text || text === this.lastWritten) return false
       const { version, revision } = JSON.parse(text) as Partial<Progress>
-      const conflict = this.lastWritten !== null && revision === this.progress.revision
-      if (!(conflict || Number(version) > VERSION || (Number.isSafeInteger(revision) && revision! > this.progress.revision))) return false
+      if (!(Number(version) > VERSION || (Number.isSafeInteger(revision) && revision! >= this.progress.revision))) return false
     } catch { return false }
     this.writable = false
     this.onBehind()

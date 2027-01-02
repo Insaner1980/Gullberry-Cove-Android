@@ -31,6 +31,7 @@ export type Progress = {
   revision: number
   /** The level to play next, counted from 1. */
   level: number
+  pinewoodStart: number
   /** The place that this level changes, and those that have the new look already, as positions in `PLACES`. */
   place: number
   done: number[]
@@ -70,9 +71,14 @@ export type Progress = {
 export const AS_NEW = 10
 export const MEND_COINS = 50
 
-export const VERSION = 9
+export const VERSION = 10
+export const FIRST_CROSSING = 101
+export const departure = (level: number): number => Math.max(FIRST_CROSSING, CHAPTER * Math.ceil(level / CHAPTER) + 1)
+export function validStart(start: unknown, level: number): start is number {
+  return typeof start === 'number' && Number.isSafeInteger(start) && start >= FIRST_CROSSING && (start - 1) % CHAPTER === 0 && start <= departure(level)
+}
 const freshSettings = (): Settings => ({ muted: false, effects: 0.8, ambience: 0.5, music: 0.45, reduceMotion: 'auto', tips: true, highContrast: false, largeText: false, vibration: true })
-export const freshProgress = (): Progress => ({ version: VERSION, revision: 0, level: 1, place: 0, done: [], coins: 0, premiumGift: false, beachLevel: 0, pearls: 0, voyages: [], cottage: { walls: 0, roof: 0, flowers: false }, helpers: { undo: 3, magnet: 1, shuffle: 1 }, ease: 0, losses: 0, finds: {}, treats: [], spots: {}, wish: null, told: {}, granted: 0, seen: [], day: '', days: 0, settings: freshSettings(), game: null, daily: { day: '', game: null, best: 0 }, records: freshRecords() })
+export const freshProgress = (): Progress => ({ version: VERSION, revision: 0, level: 1, pinewoodStart: FIRST_CROSSING, place: 0, done: [], coins: 0, premiumGift: false, beachLevel: 0, pearls: 0, voyages: [], cottage: { walls: 0, roof: 0, flowers: false }, helpers: { undo: 3, magnet: 1, shuffle: 1 }, ease: 0, losses: 0, finds: {}, treats: [], spots: {}, wish: null, told: {}, granted: 0, seen: [], day: '', days: 0, settings: freshSettings(), game: null, daily: { day: '', game: null, best: 0 }, records: freshRecords() })
 
 const whole = (value: unknown, least: number, otherwise: number): number => (Number.isSafeInteger(value) && (value as number) >= least ? value as number : otherwise)
 const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [])
@@ -120,6 +126,7 @@ export function clean(data: unknown): Progress {
   const treats = texts(old.treats).filter((id) => TREATS.some((t) => t.id === id))
   return {
     version: VERSION, revision: whole(old.revision, 0, 0), level, ...cleanPlaces(old.place, old.done, level),
+    pinewoodStart: validStart(old.pinewoodStart, level) ? old.pinewoodStart : departure(level),
     coins: whole(old.coins, 0, 0),
     // Older saves used a non-empty receipt string for an already claimed gift.
     premiumGift: old.premiumGift === true || (typeof old.premiumGift === 'string' && old.premiumGift.length > 0),

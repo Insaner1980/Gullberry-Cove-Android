@@ -10,8 +10,7 @@
 .wish-chip[hidden] { display: none; }
 .chip-need { display: grid; justify-items: center; gap: 3px; }
 .chip-need img { width: 32px; height: 32px; object-fit: contain; }
-.wish-chip .dots { justify-content: center; gap: 3px; max-width: 47px; }
-.wish-chip .dots i { width: 9px; height: 9px; }
+.chip-need b { font: 800 min(1rem, 17px)/1 var(--text); font-variant-numeric: tabular-nums; }
 .wish-chip.ready { background: linear-gradient(#f3fbe2, #cfe8ae); box-shadow: inset 0 0 0 2px #7fa95d, 0 4px 0 #557a37; }
 .home-signs { display: grid; gap: 14px; justify-items: start; }
 .won .level > .wish-chip { visibility: hidden; }
@@ -21,7 +20,6 @@
   .level > .wish-chip { grid-area: hud; justify-self: end; padding: 5px; gap: 5px; }
   .level .portrait { --size: 36px; }
   .level .chip-need img { width: 24px; height: 24px; }
-  .level .wish-chip .dots { max-width: 35px; gap: 2px; }
 }
 @media (orientation: portrait) {
   .level > .wish-chip { grid-area: foot; align-self: end; }
@@ -31,7 +29,6 @@
   .wish-chip { gap: 6px; padding: 5px 8px 5px 5px; }
   .portrait { --size: 38px; }
   .chip-need img { width: 26px; height: 26px; }
-  .level > .wish-chip .dots { max-width: 35px; }
   .level:has(> .wish-chip:not([hidden])) .helpers { margin-left: 88px; gap: 8px; }
   .level:has(> .wish-chip:not([hidden])) .helper { width: 60px; }
 }
@@ -127,7 +124,6 @@
 }
 @media (orientation: landscape) and (max-height: 480px) {
   .end-card { gap: 6px; padding: 12px 20px 14px; }
-  .won .goodies { column-gap: 4px; }
   .won .goody { min-width: 0; }
   .won .goody b, .won .wish-row p { font-size: var(--size-label); }
   .end-card .plank { min-height: 46px; }

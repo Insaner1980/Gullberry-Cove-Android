@@ -1,11 +1,12 @@
-import type { Looks } from '../content/seasons.ts'
-import type { Window } from './camera.ts'
+import type { Scenery } from '../content/archipelago.ts'
+import type { Size, Window } from './camera.ts'
 import { LivingPainter } from './living.ts'
 import { StillPainter } from './still.ts'
 
 export type Frame = {
+  screen: Size
   left: number; top: number; width: number; height: number
-  looks: Looks
+  looks: Scenery
   /** White where the fresh look has spread. `spread` rises whenever it changes. */
   mask: HTMLCanvasElement; spread: number
   /** Seconds, for everything that moves. */
@@ -17,7 +18,9 @@ export interface Painter {
   /** Whether water and leaves move, so that it has to be painted all the time. */
   readonly living: boolean
   /** Makes the paintings of both looks ready, so that the next frame can show them at once. */
-  prepare(looks: Looks): Promise<void>
+  prepare(looks: Scenery): Promise<void>
+  /** Let queued GPU work finish before replacing the drawing buffer. */
+  finishFrame?(): Promise<void>
   /** `ratio` is the number of dots for each pixel. */
   resize(ratio: number): void
   paint(frame: Frame): void

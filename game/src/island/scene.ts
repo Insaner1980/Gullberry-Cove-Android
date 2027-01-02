@@ -1,19 +1,23 @@
-import { SAILS_URL, ATLAS_URL, VOYAGE_URL, NEIGHBOURS_URL, GOLDEN_SAIL, heldUrl, isVoyage, frameOf, hasFrame, loadImage, loadUnpacked } from '../art/assets.ts'
+import { SAILS_URL, ATLAS_URL, VOYAGE_URL, NEIGHBOURS_URL, GOLDEN_SAIL, cacheFrame, heldUrl, isVoyage, frameOf, hasFrame, loadImage, loadUnpacked } from '../art/assets.ts'
 import { shareOf, WORLD, type Point, type SpeciesDef } from '../content/island.ts'
-import { LANDMARKS, middleOf, type LandmarkDef } from '../content/landmarks.ts'
+import { COVE, PINEWOOD, type Island, type Scenery } from '../content/archipelago.ts'
+import { drawFerry, drawMill } from './pinewood.ts'
+import { middleOf, type LandmarkDef } from '../content/landmarks.ts'
+import { PEOPLE } from '../content/people.ts'
 import { fitTo, project, RATIO, wholeIsland, type Camera, type Size, type Spot, type Window } from './camera.ts'
 import type { Progress } from '../save/progress.ts'
-import { celebrate, fly, paintHouse } from './celebration.ts'
+import { celebrate, fly, paintHouse, type Celebration } from './celebration.ts'
 import { life, poseFrame, poseOf } from './village.ts'
 import { collect, paintingOf } from './dye.ts'
 import { sky } from './sky.ts'
 import { Effects } from './effects.ts'
-import { Pace } from './pace.ts'
+import { Pace, STEPS } from './pace.ts'
 import { createPainter, type Painter } from './painter.ts'
 import type { Place } from '../puzzle/levels.ts'
-import type { Look, Looks } from '../content/seasons.ts'
+import type { Look } from '../content/seasons.ts'
 
-type Bloom = Spot & { radius: number; born: number }
+type Patch = Spot & { scaleY?: number }
+type Bloom = Patch & { radius: number; born: number }
 type Spark = Spot & { vx: number; vy: number; born: number; life: number; size: number; colour: string }
 /** An animal or a thing that stands on the island, in pixels of the painting. */
 type Resident = {
@@ -21,8 +25,10 @@ type Resident = {
   sprite: string; at: Point; size: number; moves: SpeciesDef['behaviour'] | 'sway' }
 type Flake = Spot & { speed: number; sway: number; phase: number; size: number }
 /** What the island has of the screen: `open` is free of cards and boxes, `hidden` is the part that nothing of the island shows through. */
-export type Openings = { open: Window; hidden: Window | null }
+export type Openings = { open: Window; hidden: Window | null; home: boolean }
 
+// These characters move to the celebration. Flocks and repeated decorations stay independent.
+const CHARACTERS = new Set([...PEOPLE.map((p) => p.id), 'squirrel', 'admiral'])
 const MASK = 512
 const GROW = 1100
 /** How long a newcomer takes to jump onto the island. */
@@ -97,18 +103,23 @@ export class Scene {
   private readonly painter: Painter
   /** In a level the tiles take most of the time. A phone that slows down there still shows the whole island at its best. */
   private readonly paces = { island: new Pace(), level: new Pace() }
-  private get pace(): Pace { return this.hidden ? this.paces.level : this.paces.island }
+  private pace = this.paces.island
   private painted = 0
   /** When the animals were drawn last. */
   private lived = 0
   /** The size of the screen. Asking the browser for it hundreds of times in a frame is slow. */
   private screen: Size = { width: innerWidth, height: innerHeight }
   private readonly life: HTMLCanvasElement
-  private readonly lifePen: CanvasRenderingContext2D
   private readonly mask = document.createElement('canvas')
+  private readonly settledMask = document.createElement('canvas')
+  private settledCount = 0
   /** Rises whenever the mask has to be drawn again. */
   private spread = 0
-  private looks: Looks = { base: 'grey', fresh: 'summer' }
+  private looks: Scenery = { island: COVE, base: 'grey', fresh: 'summer' }
+  get island(): Island { return this.looks.island }
+  private ferry?: HTMLImageElement
+  private wheel?: HTMLImageElement
+  private restored = new Set<number>()
   private voyage: ImageBitmap | null = null
   private neighbours: ImageBitmap | null = null
   stories: Progress['told'] = {}
@@ -124,9 +135,10 @@ export class Scene {
   private readonly effects = new Effects()
   cottage: Progress['cottage'] = { walls: 0, roof: 0, flowers: false }
   private surprise: 'rainbow' | 'star' | null = null
-  private event: { place: number; born: number; party: boolean } | null = null
+  private event: (Celebration & { born: number; actors: Set<string> }) | null = null
   /** Chimneys, windows and lamps, in shares of the painting. */
-  private readonly homes = LANDMARKS.map(({ area, lights, smoke, moves }) => ({ ...shareOf(middleOf(area)), lights: lights.map(shareOf), smoke: smoke && shareOf(smoke), beam: moves === 'beam' }))
+  private homes = this.lights(COVE)
+  private lights(island: Island) { return island.landmarks.map(({ area, lights, smoke, moves }) => ({ ...shareOf(middleOf(area)), lights: lights.map(shareOf), smoke: smoke && shareOf(smoke), beam: moves === 'beam' })) }
   /** Where everyone was drawn last, for taps. */
   private readonly drawn = new Map<string, Spot & { box: number }>()
   private readonly poked = new Map<string, number>()
@@ -142,7 +154,7 @@ export class Scene {
   private travel: { from: Camera; to: Camera; begin: number; ms: number } | null = null
   private view: Window = { x: 0, y: 0, width: 1, height: 1 }
   private hidden: Window | null = null
-  private pendingFit = false
+  private pendingFit: 'queued' | Promise<void> | 'ready' | null = null
   private dirty = true
   private wasCalm = false
   private readonly calm: () => boolean
@@ -150,23 +162,84 @@ export class Scene {
   constructor(canvas: HTMLCanvasElement, life: HTMLCanvasElement, calm: () => boolean) {
     this.painter = createPainter(canvas, () => { this.dirty = true })
     this.life = life
-    this.lifePen = life.getContext('2d')!
     this.calm = calm
     this.mask.width = MASK
     this.mask.height = Math.round(MASK * RATIO)
+    this.settledMask.width = MASK
+    this.settledMask.height = this.mask.height
+    this.settledMask.addEventListener('contextrestored', () => {
+      this.settledCount = 0
+      this.spreading = this.dirty = true
+    })
   }
-  async load(looks: Looks): Promise<void> {
+  async load(looks: Scenery): Promise<void> {
     const id = ++this.loadId
-    await Promise.all([this.sails ?? loadUnpacked(SAILS_URL).then((sails) => {
-      if (this.sails) sails.close()
-      else this.sails = sails
-    }), this.painter.prepare(looks)])
+    if (looks.island === PINEWOOD) {
+      const [wheel, ferry] = await Promise.all([loadImage(PINEWOOD.rotor), loadImage(PINEWOOD.ferry)])
+      if (id !== this.loadId) return
+      this.wheel = wheel
+      this.ferry = ferry
+    } else if (!this.sails) {
+      const sails = await loadUnpacked(SAILS_URL)
+      if (id !== this.loadId) { sails.close(); return }
+      this.sails = sails
+    }
+    await this.painter.prepare(looks)
     if (id !== this.loadId) return
+    if (this.island !== looks.island) {
+      this.finishMotion()
+      this.homes = this.lights(looks.island)
+      this.dark.clear()
+      this.born.clear()
+      this.drawn.clear()
+      this.poked.clear()
+      this.residents = []
+      this.chosen = null
+      this.turning.whirl = -WHIRL
+      this.camera = wholeIsland(this.screen, looks.island === PINEWOOD)
+      if (looks.island === PINEWOOD) {
+        this.sails?.close()
+        this.sails = null
+      }
+    }
     this.looks = looks
     // The dark copies are large, and only two seasons need them.
     if (!isDark(looks.base) && !isDark(looks.fresh)) this.dark.clear()
     this.pace.settle()
     this.dirty = true
+  }
+  /** Draws one moment of a big win, `t` milliseconds after its start, without showing it on the island. For
+   * each new kind of shape, gradient or blend the graphics driver first builds a program, which held up a
+   * slow phone for 300 ms in the middle of the first win. One stroked line makes the browser smooth the whole
+   * picture in another way, with other programs. So the sky is drawn alone as well, for nothing in it is
+   * stroked. The canvas must be on the page, or the browser never draws it. `layer` is one of the first two
+   * sharpnesses of the moving layer, or the mask under it. */
+  rehearse(canvas: HTMLCanvasElement, layer: 0 | 1 | 'mask', t: number, skyOnly: boolean, party: boolean): void {
+    const { event, weather, blooms, hidden, looks } = this, now = performance.now()
+    this.event = { place: 0, born: now - t, party, rowing: true, speaker: undefined, actors: new Set() }
+    // Sails turn and chimneys smoke only where the island is mended. Leaves fall through the sunlight only in autumn.
+    this.looks = { ...looks, base: 'summer' }
+    // Otherwise it is the weather that the win brings.
+    this.weather = party ? 'autumn' : looks.fresh
+    const bloom = { x: 0.5, y: 0.5, radius: 0.1, born: now - GROW / 2 }
+    this.blooms = [bloom]
+    this.hidden = null
+    this.burst(this.screen.width / 2, this.screen.height / 2, 6)
+    // A new spark is opaque and an older one faint, and each needs a program of its own.
+    for (const spark of this.sparks.slice(3)) spark.born -= 200
+    this.effects.light([bloom], bloom.born)
+    if (layer === 'mask') {
+      canvas.width = MASK
+      canvas.height = this.mask.height
+      this.drawPatch(canvas.getContext('2d')!, bloom, 1)
+    } else {
+      // An edge that falls between two dots needs another program, so the canvas is as large as in play.
+      fitTo(canvas, this.screen, Math.min(STEPS[layer].dots, devicePixelRatio))
+      this.drawLife(now, canvas, skyOnly)
+    }
+    this.effects.clear()
+    this.sparks = []
+    Object.assign(this, { event, weather, blooms, hidden, looks, spreading: true, dirty: true })
   }
   async loadSprites(): Promise<void> {
     if (this.sprites) return
@@ -183,7 +256,15 @@ export class Scene {
     this.sprites = sheets[0]!
     this.voyage = sheets[1]!
     this.neighbours = sheets[2]!
+    cacheFrame(this.sprites, 'gull')
+    cacheFrame(this.sprites, 'gull-fly')
+    cacheFrame(this.voyage, 'pearl')
     if (this.calm()) this.dirty = true
+  }
+
+  prepareReward(name: string): void {
+    const sheet = isVoyage(name) ? this.voyage : this.sprites
+    if (sheet && !heldUrl(`frame:${name}`)) cacheFrame(sheet, name)
   }
 
   resize(openings: Openings): void {
@@ -192,12 +273,17 @@ export class Scene {
     this.fit()
   }
   /** Which part of the screen the island has for itself from now on. */
-  open({ open, hidden }: Openings): void {
+  open({ open, hidden, home }: Openings): void {
     this.view = open
-    const dots = this.pace.step.dots, turned = Boolean(hidden) !== Boolean(this.hidden)
     this.hidden = hidden
-    if (turned) this.pace.settle(hidden ? this.paces.island : undefined)
-    if (this.pace.step.dots !== dots) this.fit()
+    // The win card uncovers the island, but keep the level resolution through the next deal.
+    const next = home ? this.paces.island : this.paces.level
+    if (this.pace !== next) {
+      const dots = this.pace.step.dots
+      this.pace = next
+      next.settle(home ? undefined : this.paces.island)
+      if (next.step.dots !== dots) this.fit()
+    }
     this.dirty = true
   }
   /** Gives both canvases as many dots as the device can keep up with. */
@@ -205,7 +291,7 @@ export class Scene {
     const ratio = Math.min(this.painter.living ? this.pace.step.dots : FINEST, devicePixelRatio)
     fitTo(this.life, this.screen, ratio)
     this.painter.resize(ratio)
-    this.pendingFit = false
+    this.pendingFit = null
     this.dirty = true
   }
   /** Whether something of this size around a point of the screen lies wholly behind the box. */
@@ -215,11 +301,13 @@ export class Scene {
   }
 
   /** Places finished in earlier levels have the new look from the start. */
-  restore(places: readonly Place[]): void {
+  restore(places: readonly (Place & Patch)[]): void {
     this.event = null
     this.surprise = null
+    this.restored = new Set(places.map(p => this.island.places.findIndex(place => place === p)))
     this.weather = places.length > 0 ? this.looks.fresh : this.looks.base
-    this.blooms = places.map((p) => ({ x: p.x, y: p.y, radius: p.size * WHOLE, born: -GROW }))
+    this.blooms = places.map((p) => ({ x: p.x, y: p.y, scaleY: p.scaleY ?? 1, radius: p.size * WHOLE, born: -GROW }))
+    this.settledCount = 0
     this.spreading = this.dirty = true
   }
   look(place: Pick<Place, 'x' | 'y' | 'size'>, ms = 1300): void {
@@ -227,8 +315,13 @@ export class Scene {
     const across = this.view.width / (place.size * 1.9), down = this.view.height / (place.size * 1.7)
     this.move(this.centred(place.x, place.y, Math.max(this.screen.width, Math.min(across, down)) / this.screen.width), ms)
   }
-  lookAtAll(ms = 1600): void {
-    this.move(wholeIsland(this.screen), ms)
+  lookAtAll(ms = 1600, next?: number): void {
+    const view = wholeIsland(this.screen, this.island === PINEWOOD)
+    if (this.island === PINEWOOD && next !== undefined && this.screen.width < this.screen.height) {
+      const edge = .5 / view.zoom
+      view.x = Math.min(1 - edge, Math.max(edge, this.island.places[next]!.x))
+    }
+    this.move(view, ms)
   }
   private centred(x: number, y: number, zoom: number): Camera {
     const width = this.screen.width * zoom
@@ -254,7 +347,7 @@ export class Scene {
   }
   /** Who and what is on the island now. What was not there before jumps in. */
   populate(residents: readonly Resident[]): void {
-    if (this.premium) residents = [{ sprite: GOLDEN_SAIL, at: [934, 919], size: 92, moves: 'surface' }, ...residents]
+    if (this.premium) residents = [{ sprite: GOLDEN_SAIL, at: this.island.sail, size: 92, moves: 'surface' }, ...residents]
     if (this.calm()) this.dirty = true
     const before = new Set(this.residents.map((r) => r.sprite))
     const now = performance.now()
@@ -269,7 +362,7 @@ export class Scene {
   }
   pinch(x: number, y: number, ratio: number): void {
     if (this.travel) return
-    const base = wholeIsland(this.screen)
+    const base = wholeIsland(this.screen, this.island === PINEWOOD)
     const zoom = Math.min(base.zoom * 3, Math.max(base.zoom, this.camera.zoom * ratio))
     const shift = 1 / this.width - 1 / (this.screen.width * zoom)
     this.camera = zoom === base.zoom ? base : this.inside({
@@ -302,6 +395,11 @@ export class Scene {
   /** The size of one pixel of the painting on the screen. */
   private get unit(): number { return this.width / WORLD.width }
   private get width(): number { return this.screen.width * this.camera.zoom }
+  private shoreLimit = Infinity
+  setShoreLimit(y: number): void {
+    this.shoreLimit = y
+    this.dirty = true
+  }
 
   hit(x: number, y: number): string | null {
     let best: string | null = null, least = Infinity
@@ -320,7 +418,7 @@ export class Scene {
   }
   /** The centre of a tap target, even when it is off the side of a phone screen. */
   tipSpot(id: string): (Spot & { box: number }) | null {
-    if (id === 'lighthouse') {
+    if (id === 'lighthouse' && this.island === COVE) {
       const beacon = this.homes.find((h) => h.beam)!
       return { ...this.toScreen(beacon.x, beacon.y), box: 44 }
     }
@@ -329,7 +427,10 @@ export class Scene {
     const resident = this.residents.find((r) => r.sprite === id)
     if (!resident) return null
     const at = shareOf(resident.at)
-    return { ...this.toScreen(at.x, at.y), box: resident.size * LARGER * this.unit }
+    const spot = this.toScreen(at.x, at.y)
+    // Only the offscreen arrow can point to a sprite before it has a hit box.
+    if (spot.x >= 0 && spot.x <= this.screen.width) return null
+    return { ...spot, box: resident.size * LARGER * this.unit }
   }
   poke(sprite: string): void { this.poked.set(sprite, performance.now()) }
   choose(sprite: string | null): void { this.chosen = sprite; if (this.calm()) this.dirty = true }
@@ -341,25 +442,29 @@ export class Scene {
     if (this.calm()) return
     this.effects.light(lights.map(shareOf))
     if (smoke) this.effects.smoke(shareOf(smoke))
-    if (moves === 'sails') this.turning.whirl = performance.now()
+    if (moves === 'sails' || moves === 'wheel') this.turning.whirl = performance.now()
     if (moves === 'beam') this.effects.sweep(shareOf(lights[0]!))
   }
   /** Still as it was found, before anything was mended. */
   isGrey(at: Point): boolean { const { x, y } = shareOf(at); return this.lookAtSpot(x, y, performance.now()) === 'grey' }
   /** Part of a finished set is already there when a saved level goes on. */
-  settle(at: Spot, radius: number): void { this.blooms.push({ ...at, radius, born: -GROW }); this.spreading = this.dirty = true }
+  settle(at: Patch, radius: number): void { this.blooms.push({ ...at, radius, born: -GROW }); this.spreading = this.dirty = true }
 
   /** The spot where set number `index` of `count` lands: outwards from the middle in a sunflower spiral. */
-  spot(place: Place, index: number, count: number): Spot {
+  spot(place: Place & Patch, index: number, count: number): Patch {
     const far = place.size * 0.85 * Math.sqrt((index + 0.4) / count), turn = index * 2.4
-    return { x: place.x + Math.cos(turn) * far, y: place.y + (Math.sin(turn) * far * 0.8) / RATIO }
+    const scaleY = place.scaleY ?? 1
+    return { x: place.x + Math.cos(turn) * far, y: place.y + (Math.sin(turn) * far * 0.8 * scaleY) / RATIO, scaleY }
   }
-  finish(place: Place, index: number, party: boolean): void {
+  finish(place: Place, index: number, party: boolean, speaker?: string): void {
+    this.restored.add(index)
     this.bloom(place, place.size * WHOLE)
-    this.event = { place: index, born: performance.now(), party }
+    // The thank-you camera needs Otto on the jetty instead of out on the water.
+    const rowing = (index === 0 || party) && speaker !== 'otto'
+    this.event = { place: index, born: performance.now(), party, rowing, speaker, actors: new Set() }
     this.weather = this.looks.fresh
     if (!party && !this.calm()) this.look({ ...place, size: place.size * 0.9 }, 790)
-    for (const landmark of LANDMARKS) if (landmark.place === index || party) this.wake(landmark)
+    for (const landmark of this.island.landmarks) if (landmark.place === index || party) this.wake(landmark)
   }
   skipShow(): void {
     this.event = null
@@ -373,7 +478,7 @@ export class Scene {
     this.sparks = []
     this.effects.clear()
   }
-  bloom(at: Spot, radius: number): void {
+  bloom(at: Patch, radius: number): void {
     this.blooms.push({ ...at, radius, born: this.calm() ? -GROW : performance.now() })
     const p = this.toScreen(at.x, at.y)
     this.burst(p.x, p.y, this.hidden ? 6 : 22)
@@ -388,7 +493,10 @@ export class Scene {
     }
   }
 
+  /** A win, a light or sparks are on the screen. `rehearse` would wipe them off. */
+  get lively(): boolean { return this.event !== null || this.effects.active || this.sparks.length > 0 }
   tileTapped(): void { this.paces.level.tap(performance.now()) }
+  get slowBoard(): boolean { return this.paces.level.step.dots === 1 }
 
   private syncMotion(calm: boolean): void {
     if (calm === this.wasCalm) return
@@ -410,15 +518,34 @@ export class Scene {
     if (t >= 1) this.travel = null
     this.dirty = true
   }
-  frame(now: number): void {
+  frame(now: number, suspended: boolean): void {
+    // Redraw after a resize or a scene change, but leave the island still under a dialog.
+    if (suspended && !this.dirty) return
     const calm = this.calm()
     this.syncMotion(calm)
+    // Even a still island shares the renderer with the board. Sample the frames
+    // between matches too, without repainting a still view on every frame.
+    const dots = this.pace.step.dots
+    if (this.painter.living && (!calm || this.hidden) && this.pace.watch(now) && this.pace.step.dots !== dots) this.pendingFit = 'queued'
     if (calm && !this.dirty && !this.travel && !this.spreading && !this.pendingFit && !this.effects.active && !this.sparks.length) return
+    // A camera step repaints both layers, so respect their shared frame budget.
+    if (this.travel && !this.dirty && now - this.lived < this.pace.step.animals) return
     this.advanceCamera(now)
-    if (this.painter.living && this.pace.watch(now)) this.pendingFit = true
-    if (this.hidden && !this.travel && !calm && this.pace.picking(now)) return
+    if (this.hidden && !this.travel && this.pace.picking(now, this.lived)) return
     if (!this.dirty && this.pace.waitForTile(now, this.lived)) return
-    if (this.pendingFit && this.pace.canResize(now)) this.fit()
+    // Resizing right after a patch or camera move can block input while WebGL
+    // finishes the old buffer. Leave the board running while the GPU catches up.
+    if (this.pendingFit && !this.spreading && !this.travel && this.pace.canResize(now)) {
+      if (this.pendingFit === 'queued' && this.painter.finishFrame) {
+        const done = this.painter.finishFrame()
+        this.pendingFit = done
+        void done.then(() => { if (this.pendingFit === done) this.pendingFit = 'ready' })
+      }
+      if (this.pendingFit instanceof Promise) return
+      this.fit()
+    }
+    if (!this.dirty && !this.spreading && !this.event && !this.effects.active && !this.sparks.length &&
+        now - this.lived < this.pace.idleInterval(!!this.hidden)) return
     const growing = this.blooms.some((b) => now - b.born < GROW)
     const moves = this.painter.living && !calm
     // A growing patch follows the painting's pace, including one last frame at full size.
@@ -433,24 +560,38 @@ export class Scene {
     if (paints || now - this.lived >= Math.max(this.hidden ? 50 : 16, this.pace.step.animals)) this.drawLife(now)
   }
   private paint(now: number, moves: boolean): void {
-    if (!this.sails) return
+    if (!this.sails && this.island === COVE) return
     const { width } = this, { x, y } = this.toScreen(0, 0)
-    this.painter.paint({ left: x, top: y, width, height: width * RATIO, looks: this.looks, mask: this.mask, spread: this.spread, time: moves ? now / 1000 : 0, hidden: this.hidden })
+    this.painter.paint({ screen: this.screen, left: x, top: y, width, height: width * RATIO, looks: this.looks, mask: this.mask, spread: this.spread, time: moves ? now / 1000 : 0, hidden: this.hidden })
     this.painted = now
   }
 
   private drawMask(now: number): void {
+    // Keep the finished prefix in draw order. Only the growing patches change during a win.
+    const settled = this.settledMask.getContext('2d')!
+    if (!this.settledCount) settled.clearRect(0, 0, MASK, this.mask.height)
+    while (this.settledCount < this.blooms.length && now - this.blooms[this.settledCount]!.born >= GROW) {
+      this.drawPatch(settled, this.blooms[this.settledCount++]!, 1)
+    }
+    settled.resetTransform()
     const mask = this.mask.getContext('2d')!
     mask.clearRect(0, 0, MASK, this.mask.height)
-    for (const b of this.blooms) {
-      const r = b.radius * MASK * ease(Math.min(1, Math.max(0, (now - b.born) / GROW)))
-      if (r <= 0) continue
-      const g = mask.createRadialGradient(b.x * MASK, b.y * this.mask.height, r * 0.45, b.x * MASK, b.y * this.mask.height, r)
-      g.addColorStop(0, '#fff'); g.addColorStop(1, 'rgba(255,255,255,0)')
-      mask.fillStyle = g
-      mask.fillRect(b.x * MASK - r, b.y * this.mask.height - r, r * 2, r * 2)
+    if (this.settledCount) mask.drawImage(this.settledMask, 0, 0)
+    for (let i = this.settledCount; i < this.blooms.length; i++) {
+      const b = this.blooms[i]!
+      this.drawPatch(mask, b, ease(Math.min(1, Math.max(0, (now - b.born) / GROW))))
     }
+    mask.resetTransform()
     this.spread++
+  }
+  private drawPatch(mask: CanvasRenderingContext2D, b: Bloom, scale: number): void {
+    const r = b.radius * MASK * scale
+    if (r <= 0) return
+    mask.setTransform(1, 0, 0, b.scaleY ?? 1, b.x * MASK, b.y * this.mask.height)
+    const g = mask.createRadialGradient(0, 0, r * 0.45, 0, 0, r)
+    g.addColorStop(0, '#fff'); g.addColorStop(1, 'rgba(255,255,255,0)')
+    mask.fillStyle = g
+    mask.fillRect(-r, -r, r * 2, r * 2)
   }
   private drawRings(pen: CanvasRenderingContext2D, now: number): void {
     pen.globalCompositeOperation = 'lighter'
@@ -461,7 +602,8 @@ export class Scene {
       pen.strokeStyle = `rgba(255, 226, 130, ${0.7 * (1 - t)})`
       pen.lineWidth = 10 * (1 - t) + 1
       pen.beginPath()
-      pen.arc(p.x, p.y, b.radius * this.width * ease(t), 0, Math.PI * 2)
+      const radius = b.radius * this.width * ease(t)
+      pen.ellipse(p.x, p.y, radius, radius * (b.scaleY ?? 1), 0, 0, Math.PI * 2)
       pen.stroke()
     }
     pen.globalCompositeOperation = 'source-over'
@@ -469,7 +611,7 @@ export class Scene {
 
   /** At night the things on the island are darker too. */
   private lookAtSpot(x: number, y: number, now: number): Look {
-    const fresh = this.blooms.some((b) => now - b.born >= GROW && Math.hypot(b.x - x, (b.y - y) * RATIO) < b.radius * 0.8)
+    const fresh = this.blooms.some((b) => now - b.born >= GROW && Math.hypot(b.x - x, (b.y - y) * RATIO / (b.scaleY ?? 1)) < b.radius * 0.8)
     return fresh ? this.looks.fresh : this.looks.base
   }
   private darkened(image: HTMLImageElement | ImageBitmap): HTMLCanvasElement {
@@ -489,12 +631,14 @@ export class Scene {
   }
   /** Compose a full-resolution print off screen, even on a portrait phone. Never move the live camera. */
   async postcard(canvas: HTMLCanvasElement, season?: Look, preview?: Resident): Promise<void> {
+    const id = this.loadId
+    const island = this.island
     const { width, height } = WORLD
     canvas.width = width
     canvas.height = height
     const pen = canvas.getContext('2d')!
     const paint = async (look: Look): Promise<void> => {
-      const image = await paintingOf(look)
+      const image = await paintingOf(look, island)
       try { pen.drawImage(image, 0, 0, width, height) } finally { image.close() }
     }
     await this.loadSprites()
@@ -508,9 +652,10 @@ export class Scene {
       pen.globalCompositeOperation = 'source-over'
     }
     const now = performance.now()
+    if (id !== this.loadId) throw Error('Postcard interrupted')
     const hub = shareOf([SAILS.x, SAILS.y])
     const look = season ?? this.lookAtSpot(hub.x, hub.y, now)
-    if (this.sails && look !== 'grey') {
+    if (island === COVE && this.sails && look !== 'grey') {
       pen.save()
       pen.translate(SAILS.x, SAILS.y)
       pen.rotate(this.turning.angle)
@@ -532,6 +677,10 @@ export class Scene {
     return isDark(look) ? this.darkened(this.neighbours) : this.neighbours
   }
   private drawCelebration(pen: CanvasRenderingContext2D, now: number, print?: Look | true): void {
+    if (this.island === PINEWOOD) {
+      this.drawPinewood(pen, now, print)
+      return
+    }
     const { walls, roof, flowers } = this.cottage
     if (this.hidden && !this.event && !walls && !roof && !flowers) return
     const origin = this.toScreen(0, 0)
@@ -540,9 +689,17 @@ export class Scene {
       pen.translate(origin.x, origin.y)
       pen.scale(this.unit, this.unit)
     }
+    const event = print ? null : this.event
+    // A short animation such as Saga's dive can end before the celebration does.
+    event?.actors.clear()
     const draw = (id: string, x: number, y: number, width: number, angle = 0): void => {
       const image = isVoyage(id) ? this.voyage : this.sprites
       if (!image || width <= 0) return
+      const actor = id === 'oars' ? 'otto' : id
+      if (event && CHARACTERS.has(actor)) {
+        if (actor === event.speaker || event.actors.has(actor)) return
+        event.actors.add(actor)
+      }
       const [sx, sy, w, h] = frameOf(id), height = h * width / w
       pen.save()
       pen.translate(x, y)
@@ -554,32 +711,36 @@ export class Scene {
     const restored = (x: number, y: number): boolean => typeof print === 'string' || !this.isGrey([x, y])
     if ((walls || roof || flowers) && restored(720, 330)) paintHouse(pen, this.cottage, draw)
     const atlas = this.neighbourSheet(look)
-    if (atlas) life(pen, draw, atlas, this.stories, look, this.calm() ? 0 : now / 1000, restored)
-    if (this.event && !print) {
-      const { born, party, place } = this.event
-      const t = this.calm() ? 1.6 : Math.max(0, (now - born) / 1000)
-      celebrate(pen, draw, place, t, party, this.looks.fresh)
+    if (atlas) life(pen, draw, atlas, this.stories, look, this.calm() ? 0 : now / 1000, restored, event?.rowing ?? false)
+    if (event) {
+      const t = this.calm() ? 1.6 : Math.max(0, (now - event.born) / 1000)
+      celebrate(pen, draw, event, t, this.looks.fresh)
     }
     pen.restore()
   }
 
-  private drawLife(now: number): void {
-    this.lived = now
-    const pen = this.lifePen
-    const ratio = this.life.width / this.screen.width
-    pen.setTransform(ratio, 0, 0, ratio, 0, 0)
-    pen.clearRect(0, 0, this.screen.width, this.screen.height)
+  private drawVillage(pen: CanvasRenderingContext2D, at: (x: number, y: number) => Spot, now: number): void {
     this.drawRings(pen, now)
-    this.drawSails(pen, now)
+    if (this.island === COVE) this.drawSails(pen, now)
+    if (this.looks.fresh === 'heather' && !this.hidden) this.effects.dusk(pen, this.homes, at, this.unit)
     this.drawCelebration(pen, now)
     for (const [i, r] of this.residents.entries()) this.drawResident(pen, r, i, now)
-    const at = (x: number, y: number): Spot => this.toScreen(x, y)
     if (!this.calm()) for (const [i, home] of this.homes.entries()) {
       const p = at(home.x, home.y)
       if (this.behind(p.x, p.y, NEAR * this.unit)) continue
       const look = this.lookAtSpot(home.x, home.y, now)
-      if (look !== 'grey') this.effects.live(pen, home, isDark(look), at, this.unit, now / 1000 + i * 2.3)
+      const dusk = this.looks.fresh === 'heather' || look === 'heather' || look === 'sunset'
+      if (look !== 'grey') this.effects.live(pen, home, isDark(look) || dusk, at, this.unit, now / 1000 + i * 2.3)
     }
+  }
+  private drawLife(now: number, canvas = this.life, skyOnly = false): void {
+    this.lived = now
+    const pen = canvas.getContext('2d')!
+    const ratio = canvas.width / this.screen.width
+    pen.setTransform(ratio, 0, 0, ratio, 0, 0)
+    pen.clearRect(0, 0, this.screen.width, this.screen.height)
+    const at = (x: number, y: number): Spot => this.toScreen(x, y)
+    if (!skyOnly) this.drawVillage(pen, at, now)
     this.effects.draw(pen, at, this.unit, now)
     this.drawWeather(pen, now)
     pen.globalCompositeOperation = 'lighter'
@@ -594,6 +755,34 @@ export class Scene {
     }
     pen.globalAlpha = 1
     pen.globalCompositeOperation = 'source-over'
+  }
+  private drawPinewood(pen: CanvasRenderingContext2D, now: number, print?: Look | true): void {
+    if (!this.wheel || !this.ferry) return
+    const still = this.calm() || !!print
+    const event = this.event
+    const ready = (i: number) => typeof print === 'string' || this.looks.base !== 'grey' || this.restored.has(i)
+    const image = (sprite: HTMLImageElement, index: number) => {
+      const p = PINEWOOD.places[index]!
+      return isDark(typeof print === 'string' ? print : this.lookAtSpot(p.x, p.y, now)) ? this.darkened(sprite) : sprite
+    }
+    pen.save()
+    if (!print) {
+      const origin = this.toScreen(0, 0)
+      pen.translate(origin.x, origin.y)
+      pen.scale(this.unit, this.unit)
+    }
+    if (ready(1)) {
+      const wheel = this.turning
+      const fast = Math.max(0, 1 - (now - wheel.whirl) / WHIRL)
+      if (!still) wheel.angle -= Math.min(.1, (now - wheel.at) / 1000) * (.52 + fast * 4)
+      wheel.at = now
+      drawMill(pen, image(this.wheel, 1), wheel.angle)
+    }
+    if (ready(0)) {
+      const arrival = !still && event?.place === 0 && this.looks.base === 'grey' ? Math.min(1, (now - event.born) / 1700) : 1
+      drawFerry(pen, image(this.ferry, 0), still ? 0 : now / 1000, arrival)
+    }
+    pen.restore()
   }
   private drawSails(pen: CanvasRenderingContext2D, now: number): void {
     const { x, y } = shareOf([SAILS.x, SAILS.y])
@@ -612,6 +801,10 @@ export class Scene {
     pen.restore()
   }
   private drawResident(pen: CanvasRenderingContext2D, r: Resident, index: number, now: number, print?: Look | true): void {
+    if (!print && this.event?.actors.has(r.sprite)) {
+      this.drawn.delete(r.sprite)
+      return
+    }
     if (this.neighbours) {
       const pose = poseOf(r.sprite, this.calm() ? 0 : now / 1000)
       if (pose !== undefined) {
@@ -669,26 +862,34 @@ export class Scene {
     const share = shareOf(r.at)
     const p = print ? { x: r.at[0], y: r.at[1] } : this.toScreen(share.x, share.y)
     const box = r.size * LARGER * (print ? 1 : this.unit)
-    if (!print && (p.x < -box || p.x > this.screen.width + box || p.y < -box || p.y > this.screen.height + box || this.behind(p.x, p.y, box * 2.5))) { this.drawn.delete(r.sprite); return }
+    if (!print && (r.sprite === 'pearl' || r.sprite === 'message') && this.camera.zoom <= wholeIsland(this.screen, this.island === PINEWOOD).zoom) {
+      p.y = Math.min(p.y, this.shoreLimit - 14 - Math.max(0, 24 - box / 2))
+    }
     // A newcomer falls from above and springs a little.
     const landing = print || this.calm() ? 1 : Math.min(1, (now - (this.born.get(r.sprite) ?? -LAND)) / LAND)
-    const scale = (box / Math.max(sw, sh)) * (landing < 1 ? ease(landing) * (1 + 0.35 * Math.sin(landing * Math.PI)) : 1)
     const motion = this.residentMotion(r, index, now, box)
-    if (!print) this.drawn.set(r.sprite, { x: p.x + motion.dx, y: p.y + motion.dy, box })
+    const x = p.x + motion.dx
+    let y = p.y + motion.dy - (1 - ease(landing)) * box * 1.4
+    if (r.sprite === this.chosen && !this.calm()) y -= (1 + Math.sin(now / 190)) * box * 0.05
+    if (!print && (x < -box || x > this.screen.width + box || y < -box || y > this.screen.height + box || this.behind(x, y, box * 2.5))) { this.drawn.delete(r.sprite); return }
+    if (!print) this.drawn.set(r.sprite, { x, y, box })
     if (r.sprite === this.chosen) {
-      if (!this.calm()) motion.dy -= (1 + Math.sin(now / 190)) * box * 0.05
       pen.fillStyle = 'rgba(255, 226, 122, 0.55)'
-      pen.strokeStyle = '#fff6d8'
-      pen.lineWidth = 2.5
+      pen.strokeStyle = '#53411b'
+      pen.lineWidth = 5
       pen.beginPath()
       pen.ellipse(p.x, p.y - box * 0.06, box * 0.62, box * 0.26, 0, 0, Math.PI * 2)
       pen.fill()
       pen.stroke()
+      pen.strokeStyle = '#fff6d8'
+      pen.lineWidth = 3
+      pen.stroke()
     }
     const look = typeof print === 'string' ? print : this.lookAtSpot(share.x, share.y, now)
     const image = isDark(look) ? this.darkened(sheet) : sheet
+    const scale = (box / Math.max(sw, sh)) * (landing < 1 ? ease(landing) * (1 + 0.35 * Math.sin(landing * Math.PI)) : 1)
     pen.save()
-    pen.translate(p.x + motion.dx, p.y + motion.dy - (1 - ease(landing)) * box * 1.4)
+    pen.translate(x, y)
     pen.rotate(motion.turn)
     pen.scale(motion.face * scale, scale)
     pen.drawImage(image, sx, sy, sw, sh, -sw / 2, -sh, sw, sh)

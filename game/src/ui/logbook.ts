@@ -1,7 +1,7 @@
 import type { Cue } from '../audio/audio.ts'
 import { MINIATURES } from '../content/seasons.ts'
 import type { Progress } from '../save/progress.ts'
-import { animalCount, animalTotal, awards, challengeDay, claimAward, DAILY_PRIZE, TOP_SCORES } from '../save/records.ts'
+import { animalCount, animalTotal, awards, challengeDay, claimAward, DAILY_PRIZE } from '../save/records.ts'
 import { announce, h } from './dom.ts'
 import { coin, sprite, wideButton } from './parts.ts'
 import { openSheet } from './sheet.ts'
@@ -50,13 +50,13 @@ export function openLogbook({ progress, save, changed, challenge, cue }: Book): 
       subtitle = `Best today: ${current.best} points`
     }
     body.append(
-      h('div', { class: 'daily-art' }, sprite('falls', 96), h('div', {},
+      h('div', { class: 'daily-art' }, h('div', {},
         h('span', { text: dateLabel(day) }), heading('Daily challenge'),
         h('b', { text: subtitle }))),
       wideButton(action, 'primary', () => { sheet.close(); challenge() }),
       h('p', { text: 'Clear the board without helpers. Each set scores 10 points for every empty space it leaves on the shelf.' }),
       note('Everyone gets the same board. Retry for free until midnight UTC. Your island game stays where you left it.'),
-      heading(`My top ${TOP_SCORES} days`),
+      heading('My best days'),
       scores(r.challenges.map((c) => [dateLabel(c.day), `${c.points} pts`]), 'Finish a daily challenge to post your first score.'))
   }
 
@@ -75,7 +75,7 @@ export function openLogbook({ progress, save, changed, challenge, cue }: Book): 
     ] as const
     body.append(heading('My island records'),
       h('dl', { class: 'personal-bests' }, ...lines.flatMap(([label, amount]) => [h('dt', { text: label }), h('dd', { text: amount })])),
-      heading(`My top ${TOP_SCORES} levels`),
+      heading('My best levels'),
       scores(r.levels.map((l) => [`Level ${l.level}`, `${l.coins} coins`]), 'Win a level to record your first score.'),
       note('Level scores count coins from sets. Using a helper or a rescue ends a streak without help. Daily games are separate.'))
   }
@@ -91,7 +91,7 @@ export function openLogbook({ progress, save, changed, challenge, cue }: Book): 
       const row = h('div', { class: 'book-award' }, h('div', { class: 'medal' }, art),
         h('div', { class: 'award-info' }, h('b', { text: a.name }), h('span', { class: 'goal', text: a.goal }),
           h('progress', { 'aria-label': a.name, max: a.total, value: a.count }), status, gift ? h('span', { class: 'prize-name', text: reward }) : h('span', { class: 'prize-name coins' }, coin(), String(a.prize))))
-      row.dataset['medal'] = gift ? 'island' : 'wave'
+      row.dataset['medal'] = a.id
       if (a.ready) {
         if (gift && a === list[0]) {
           row.classList.add('featured')
@@ -105,7 +105,7 @@ export function openLogbook({ progress, save, changed, challenge, cue }: Book): 
           take.remove()
           row.classList.remove('featured')
           row.firstElementChild!.replaceChildren(art)
-          status.textContent = gift ? 'Placed on your island' : 'Collected'
+          status.textContent = gift ? progress.level >= progress.pinewoodStart ? 'Placed in Gullberry Cove' : 'Placed on your island' : 'Collected'
           status.tabIndex = -1
           status.focus({ preventScroll: true })
           announce(`${a.name} award. ${reward} collected.`)
@@ -118,10 +118,10 @@ export function openLogbook({ progress, save, changed, challenge, cue }: Book): 
     }
   }
 
-  function updateAwards(): void {
+  function updateAwards(): number {
     const ready = awards(progress).filter((a) => a.ready).length
-    buttons[2]!.textContent = ready ? `Awards (${ready})` : 'Awards'
+    buttons[2]!.replaceChildren('Awards', ...(ready ? [h('span', { class: 'award-count', text: String(ready) })] : []))
+    return ready
   }
-  updateAwards()
-  show(0)
+  show(updateAwards() ? 2 : 0)
 }

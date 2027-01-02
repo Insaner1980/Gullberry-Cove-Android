@@ -13,9 +13,18 @@ const OPENS = 8
 
 /** Plays like a person who thinks ahead: sees what sticks out of the pile, plans a whole set and counts how much shelf it needs. Tells whether it wins. */
 export function carefulPlay(deal: Deal, random: Random, study = studyDeal(deal)): boolean {
+  return lossMove(deal, random, study) === 0
+}
+
+/** Zero means a win. Count picks, including the ones that cleared a set. */
+export function lossMove(deal: Deal, random: Random, study = studyDeal(deal)): number {
   const pile = new Pile(deal)
-  while (!pile.won && !pile.full) pile.pick(choose(pile, random, study))
-  return pile.won
+  let moves = 0
+  while (!pile.won && !pile.full) {
+    pile.pick(choose(pile, random, study))
+    moves++
+  }
+  return pile.won ? 0 : moves
 }
 
 /** At least a quarter of the tile can be seen. Bits 1 and 2 are its upper quarters, 4 and 8 the lower ones. */

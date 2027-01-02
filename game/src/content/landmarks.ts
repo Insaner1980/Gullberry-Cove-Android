@@ -13,7 +13,7 @@ export type LandmarkDef = {
   sound: string
   /** What is heard or seen there. */
   words: string
-  moves?: 'sails' | 'beam'
+  moves?: 'sails' | 'beam' | 'wheel'
 }
 
 export const LANDMARKS: readonly LandmarkDef[] = [
@@ -32,8 +32,8 @@ export const LANDMARKS: readonly LandmarkDef[] = [
   { id: 'lighthouse', name: 'Lighthouse', place: 9, area: [1322, 55, 1408, 252], lights: [[1362, 105]], sound: 'horn', words: 'Its light can be seen from very far away.', moves: 'beam' },
 ]
 export const middleOf = ([left, top, right, bottom]: LandmarkDef['area']): Point => [(left + right) / 2, (top + bottom) / 2]
-export function landmarkAt([x, y]: Point): LandmarkDef | undefined {
-  const hits = LANDMARKS.filter(({ area: [left, top, right, bottom] }) => x >= left && x <= right && y >= top && y <= bottom)
+export function landmarkAt([x, y]: Point, landmarks = LANDMARKS): LandmarkDef | undefined {
+  const hits = landmarks.filter(({ area: [left, top, right, bottom] }) => x >= left && x <= right && y >= top && y <= bottom)
   if (hits.length < 2) return hits[0]
   const distance = ({ area }: LandmarkDef): number => {
     const [cx, cy] = middleOf(area)

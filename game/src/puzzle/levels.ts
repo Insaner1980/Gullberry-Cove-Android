@@ -1,4 +1,4 @@
-import { carefulPlay, studyDeal } from './bot.ts'
+import { lossMove, studyDeal } from './bot.ts'
 import { countKinds, GIFT, over, pickOne, seeded, SET, shuffled, type Deal, type Random, type Spot, type Tile } from './rules.ts'
 
 /** Places on the island in the order they change. Position and size are shares of the painting's width and height. */
@@ -53,6 +53,8 @@ export function moodOf(level: number): Mood {
   if (level % 10 === 0) return 'storm'
   return level % 5 === 0 ? 'hard' : 'normal'
 }
+/** One find in every seventh pile is gilded. */
+export const GILDED_EVERY = 7
 const PARCELS_FROM = 8
 const ROPES_FROM = 16
 const GULL_FROM = 26
@@ -70,7 +72,9 @@ export const hintAfter = (level: number): number | null => (level <= LAST_HINT ?
 export function target(level: number, ease = 0): number {
   const steady = 0.18 + 0.82 * Math.exp(-Math.max(0, level - 3) / 20)
   const wave = { normal: 0, hard: -0.08, storm: -0.15 }[moodOf(level)] + (level > 10 && level % 10 === 1 ? 0.08 : 0)
-  return Math.min(1, Math.max(0.12, steady + wave + (level > 3 ? ease : 0)))
+  // Give players time to learn the six-space shelf on the gull's first visit.
+  const lesson = level === GULL_FROM ? 0.1 : 0
+  return Math.min(1, Math.max(0.12, steady + wave + lesson + (level > 3 ? ease : 0)))
 }
 
 type Shape = 'hill' | 'ring' | 'twins' | 'bands' | 'cross' | 'wells'
@@ -228,6 +232,8 @@ const FINALISTS = 4
 const CAREFUL = 100
 /** Minimum for a finalist. If none qualify, use the best quick estimate. */
 const FAIR = 0.06
+/** A hard level can take a long time to solve, but should rarely end in the first ten picks. */
+const EARLY_LIMIT = 0.2
 const LOOSEST = 220
 /** Close enough to stop, and how many rounds to try for it. */
 const NEAR = 0.05
@@ -236,22 +242,26 @@ export type Order = { level: number; ease: number; deals: number }
 type Candidate = { tiles: Tile[]; rate: number }
 type Trial = ({ pile: number; spread: number } | { tiles: Tile[] }) & { first: number; games: number }
 export type Work = { order: Order; trial: Trial }
-export type Score = { tiles: Tile[]; wins: number }
+export type Score = { tiles: Tile[]; wins: number; early: number }
 
 /** Count whole wins so splitting a run cannot change rounding. */
-function wins(deal: Deal, games: number, first: number): number {
-  let won = 0
+function results(deal: Deal, games: number, first: number) {
+  let wins = 0, early = 0
   const study = studyDeal(deal)
-  for (let g = first; g < first + games; g++) if (carefulPlay(deal, seeded(g), study)) won++
-  return won
+  for (let g = first; g < first + games; g++) {
+    const loss = lossMove(deal, seeded(g), study)
+    if (!loss) wins++
+    else if (loss <= 10) early++
+  }
+  return { wins, early }
 }
 export function winRate(deal: Deal, games: number, first: number): number {
-  return wins(deal, games, first) / games
+  return results(deal, games, first).wins / games
 }
 export function score({ order: { level, ease, deals }, trial }: Work): Score {
   const plan = planFor(level, ease)
   const tiles = 'tiles' in trial ? trial.tiles : deal(plan, trial.spread, seeded(level * 1009 + deals * 131 + trial.pile * 17))
-  return { tiles, wins: wins({ tiles, gull: plan.gull, tide: plan.tide ? 1 : 0 }, trial.games, trial.first) }
+  return { tiles, ...results({ tiles, gull: plan.gull, tide: plan.tide ? 1 : 0 }, trial.games, trial.first) }
 }
 
 function* quickSearch(wanted: number): Generator<Trial[], Candidate[], Score[]> {
@@ -285,24 +295,30 @@ export function* search(order: Order): Generator<Trial[], Level, Score[]> {
   const found = yield* quickSearch(wanted)
   found.sort(nearestFirst)
   const good: Candidate[] = []
+  const fallback: Candidate[] = []
   // Stop at the same finalist as the serial search, never at the first worker to finish.
-  hunt: for (let from = 0; from < found.length && (good.length === 0 || from < ENOUGH * LIKELY); from += LIKELY) {
+  hunt: for (let from = 0; from < found.length && (good.every((c) => Math.abs(c.rate - wanted) > 0.2) || from < ENOUGH * LIKELY); from += LIKELY) {
     const closer = yield found.slice(from, from + LIKELY).map(({ tiles }) => ({ tiles, games: CLOSER, first: 1000 }))
-    const candidates = closer.map(({ tiles, wins }) => ({ tiles, rate: wins / CLOSER }))
-    candidates.sort(nearestFirst)
+    const candidates = closer.filter(({ early }) => early <= CLOSER * EARLY_LIMIT).map(({ tiles, wins }) => ({ tiles, rate: wins / CLOSER }))
+    candidates.sort((a, b) => Number(a.rate === 0) - Number(b.rate === 0) || nearestFirst(a, b))
     for (const { tiles } of candidates.slice(0, FINALISTS)) {
       const trials = yield Array.from({ length: PILES }, (_, i) => {
         const start = Math.floor(i * CAREFUL / PILES)
         return { tiles, first: 2000 + start, games: Math.floor((i + 1) * CAREFUL / PILES) - start }
       })
       const rate = trials.reduce((sum, t) => sum + t.wins, 0) / CAREFUL
-      if (rate >= FAIR) good.push({ tiles, rate })
+      if (rate < FAIR) continue
+      if (trials.reduce((sum, t) => sum + t.early, 0) > CAREFUL * EARLY_LIMIT) {
+        fallback.push({ tiles, rate })
+        continue
+      }
+      good.push({ tiles, rate })
       // Subtracting 0.12 from 0.17 rounds just above the inclusive five-point limit.
-      if (Math.abs(rate - wanted) <= NEAR + Number.EPSILON && rate >= FAIR) break hunt
+      if (Math.abs(rate - wanted) <= NEAR + Number.EPSILON) break hunt
     }
   }
   good.sort(nearestFirst)
-  const best = good[0] ?? found.reduce((a, b) => (b.rate > a.rate ? b : a), found[0]!)
+  const best = good[0] ?? fallback.sort(nearestFirst)[0] ?? found.reduce((a, b) => (b.rate > a.rate ? b : a), found[0]!)
   return { ...fixed, ...best }
 }
 

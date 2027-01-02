@@ -20,6 +20,41 @@ test('the keyboard alone plays the first level', async ({ page }) => {
   await expect(page.locator('.level-title')).toContainText('Level 2')
 })
 
+test('a slow deal finishes before the board accepts picks', async ({ page }) => {
+  await open(page, './', at(9))
+  const table = page.locator('.table')
+  await table.evaluate(element => {
+    const observer = new MutationObserver(() => {
+      const drops = element.getAnimations({ subtree: true })
+      if (!drops.length) return
+      observer.disconnect()
+      for (const drop of drops) drop.updatePlaybackRate(0.25)
+      element.setAttribute('data-slow-deal', String(drops.length))
+    })
+    observer.observe(element, { childList: true })
+  })
+  await enter(page)
+  await expect(table).toHaveAttribute('data-slow-deal', /^[1-9]/)
+  expect(await table.evaluate(element => element.getAnimations({ subtree: true }).filter(a => a.playState === 'running').length)).toBe(0)
+})
+
+test('a large pile falls back to the same buttons if its drawing surface is lost', async ({ page }) => {
+  await openLevel(page, at(120))
+  const pile = page.locator('.covered-pile')
+  const blocked = page.locator('.tile.covered').first()
+  await expect(pile).toBeVisible()
+  await expect(blocked).toBeDisabled()
+  await expect(blocked).toHaveCSS('opacity', '0')
+  const before = (await saved(page)).game
+  await pile.dispatchEvent('contextlost')
+  await expect(pile).toHaveCount(0)
+  await expect(blocked).toHaveCSS('opacity', '1')
+  await expect(blocked).toBeDisabled()
+  expect((await saved(page)).game).toEqual(before)
+  await freeTiles(page).first().click()
+  await expect(page.locator('.tile.shelved')).toHaveCount(1)
+})
+
 test.describe('with a finger', () => {
   test.use({ hasTouch: true })
   test('covered tiles give a hint without taking a tile or becoming keyboard targets', async ({ page }) => {
@@ -103,6 +138,15 @@ test('settings are applied and remembered', async ({ page }) => {
   for (const look of [/high-contrast/, /large-text/, /reduce-motion/]) await expect(page.locator('html')).toHaveClass(look)
   await enter(page)
   await expect(page.getByRole('button', { name: 'Turn sound on' })).toBeVisible()
+})
+
+test('less motion disables transitions on tiles and their static faces', async ({ page }) => {
+  const progress = at(9)
+  progress.settings.reduceMotion = 'on'
+  await openLevel(page, progress)
+  const tile = page.locator('.tile').first()
+  await expect(tile).toHaveCSS('transition-property', 'none')
+  await expect(tile.locator('.face')).toHaveCSS('transition-property', 'none')
 })
 
 test('the guide respects reduced motion and an explicit full motion choice', async ({ page }) => {
@@ -379,6 +423,23 @@ test('a new album page starts at the top in landscape', async ({ page }) => {
 
 test.describe('when the connection breaks', () => {
   test.use({ breaks: true })
+  test('a failed sound request retries only the missing clip', async ({ page }) => {
+    let wood = 0, shore = 0
+    await page.route('**/sound/wood.mp3', route => ++wood === 1 ? route.abort() : route.continue())
+    await page.route('**/sound/shore.mp3', route => { shore++; return route.continue() })
+    await open(page, './', at(11))
+    await enter(page)
+    await expect.poll(() => wood).toBe(2)
+    expect(shore).toBe(1)
+  })
+
+  test('island music retries a failed load without another gesture', async ({ page }) => {
+    let attempts = 0
+    await page.route('**/sound/harbour.mp3', route => ++attempts === 1 ? route.abort() : route.continue())
+    await open(page, './', at(17))
+    await press(page, 'Settings')
+    await expect.poll(() => attempts).toBe(2)
+  })
 
   test('a closed album stops retrying its missing pictures', async ({ page }) => {
     await page.clock.install()
@@ -524,7 +585,7 @@ test('a muted start fetches no audio until unmuted and loads each clip only once
   expect(clips).toHaveLength(12)
 })
 
-test('sound starts with the first tap, stays below clipping, and mute silences it', async ({ page }) => {
+async function soundMeter(page: import('@playwright/test').Page) {
   // The clipping test needs an actual Web Audio output node.
   test.skip(await page.evaluate(() => !('AudioContext' in window)), 'WebKit for Windows has no Web Audio')
   await page.addInitScript(() => {
@@ -552,6 +613,54 @@ test('sound starts with the first tap, stays below clipping, and mute silences i
       await new Promise(requestAnimationFrame)
     }
   }, duration)
+  return peak
+}
+
+test.describe('Pinewood touch controls', () => {
+  test.use({ hasTouch: true, viewport: { width: 856, height: 384 } })
+
+  test('the first mill tap plays its recording without pressing the new button', async ({ page }) => {
+    const peak = await soundMeter(page)
+    const progress = at(141)
+    Object.assign(progress.settings, { music: 0, ambience: 0, effects: 1, muted: false, tips: false, reduceMotion: 'on' })
+    let release!: () => void
+    const hold = new Promise<void>(resolve => { release = resolve })
+    await page.route('**/sound/waterwheel.mp3', async route => { await hold; await route.continue() })
+    await open(page, './', progress)
+    const before = await saved(page)
+    await page.touchscreen.tap(163, 202)
+    release()
+    await expect(page.locator('.bubble-button')).toHaveText('Next level here')
+    expect(await peak(1500)).toBeGreaterThan(0.01)
+    expect((await saved(page)).place).toBe(before.place)
+    await page.locator('.bubble-button').tap()
+    expect((await saved(page)).place).toBe(1)
+  })
+})
+
+test('the effects slider previews sound inside settings and respects mute', async ({ page }) => {
+  const peak = await soundMeter(page)
+  const progress = at(74)
+  Object.assign(progress.settings, { music: 0, ambience: 0, effects: 0.6, muted: false })
+  await open(page, './', progress)
+  await press(page, 'Settings')
+  const slider = page.getByRole('slider', { name: 'Effects' })
+  await slider.press('ArrowRight')
+  expect(await peak(650)).toBeGreaterThan(0.01)
+  await expect.poll(peak).toBeLessThan(0.0002)
+  await slider.press('Home')
+  await expect(slider).toHaveValue('0')
+  expect(await peak(650)).toBeLessThan(0.0002)
+  await slider.press('End')
+  expect(await peak(650)).toBeGreaterThan(0.01)
+  await page.getByRole('switch', { name: 'Sound', exact: true }).uncheck()
+  await expect.poll(peak).toBeLessThan(0.0002)
+  await slider.press('ArrowLeft')
+  expect(await peak(650)).toBeLessThan(0.0002)
+})
+
+test('sound starts with the first tap, stays below clipping, and mute silences it', async ({ page }) => {
+  const peak = await soundMeter(page)
   await open(page)
   expect(await peak()).toBe(0)
   await ready(page)

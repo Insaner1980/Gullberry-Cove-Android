@@ -59,7 +59,7 @@ class MainActivity : ComponentActivity() {
         )
         pauseGame()
     }
-    private var exporting = false
+    private var exportId: String? = null
     private var pendingPhoto: File? = null
     private val createDocument = registerForActivityResult(ActivityResultContracts.CreateDocument("image/jpeg")) { uri ->
         val file = pendingPhoto ?: return@registerForActivityResult photoResult("failed")
@@ -82,16 +82,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun photoResult(result: String) {
-        exporting = false
-        send(JSONObject().put("photo", result))
+        val id = exportId ?: return
+        exportId = null
+        send(JSONObject().put("id", id).put("photo", result))
         pauseGame()
     }
 
-    private fun export(data: String, share: Boolean) {
-        if (exporting || !foreground || rewards.overlay) {
-            send(JSONObject().put("photo", "failed"))
+    private fun export(id: String, data: String, share: Boolean) {
+        if (exportId != null || !foreground || rewards.overlay) {
+            send(JSONObject().put("id", id).put("photo", "failed"))
             return
         }
+        exportId = id
         val bytes = runCatching {
             require(data.length in 4..4_194_304)
             val bytes = Base64.decode(data, Base64.NO_WRAP)
@@ -100,7 +102,6 @@ class MainActivity : ComponentActivity() {
             require(info.outMimeType == "image/jpeg" && info.outWidth == 1672 && info.outHeight == 941)
             bytes
         }.getOrNull() ?: return photoResult("failed")
-        exporting = true
         pauseGame()
         if (share) {
             thread {
@@ -145,7 +146,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        pendingPhoto?.let { outState.putString("pendingPhoto", it.name) }
+        pendingPhoto?.let {
+            outState.putString("pendingPhoto", it.name)
+            outState.putString("exportId", exportId)
+        }
     }
 
     private fun send(message: JSONObject) {
@@ -155,7 +159,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun pauseGame() {
-        send(JSONObject().put("paused", !foreground || exporting || rewards.overlay || store.status == "checkout"))
+        send(JSONObject().put("paused", !foreground || exportId != null || rewards.overlay || store.status == "checkout"))
     }
 
     private fun receive(raw: String, reply: JavaScriptReplyProxy) {
@@ -169,7 +173,8 @@ class MainActivity : ComponentActivity() {
         }
         if (reply !== bridge) return
         if (action == "photo" || action == "share") {
-            if (message.length() == 2) export(message.opt("jpeg") as? String ?: return, action == "share")
+            val id = message.opt("id") as? String ?: return
+            if (message.length() == 3 && id.length == 36) export(id, message.opt("jpeg") as? String ?: return, action == "share")
             return
         }
         if (!foreground) return
@@ -202,7 +207,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingPhoto = savedInstanceState?.getString("pendingPhoto")?.let { File(cacheDir, it) }
-        exporting = pendingPhoto != null
+        exportId = savedInstanceState?.getString("exportId")
         val bars = SystemBarStyle.dark(Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -221,6 +226,10 @@ class MainActivity : ComponentActivity() {
         ViewCompat.setOnApplyWindowInsetsListener(frame) { _, insets ->
             val safe = insets.getInsets(WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.systemGestures())
             val density = resources.displayMetrics.density
+            // Samsung can report a zero-height bar for several seconds after rotation.
+            // Keep the known portrait clearance so a later inset cannot move a tile mid-tap.
+            val navigation = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.navigationBars())
+            navigationBottom = maxOf(navigationBottom, (navigation.bottom / density).roundToInt())
             safeEdges = listOf(safe.top, safe.right, safe.bottom, safe.left).map { (it / density).roundToInt() }
             applyEdges()
             WindowInsetsCompat.CONSUMED
@@ -250,7 +259,10 @@ class MainActivity : ComponentActivity() {
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (!foreground || view.url != GAME || !request.isForMainFrame) return true
-                if (!request.isRedirect && request.method == "GET" && request.url.toString() == PRIVACY_POLICY) {
+                if (request.isRedirect || request.method != "GET") return true
+                // Retry and Start over reload the exact bundled game document.
+                if (request.url.toString() == GAME) return false
+                if (request.url.toString() == PRIVACY_POLICY) {
                     try {
                         startActivity(Intent(Intent.ACTION_VIEW, PRIVACY_POLICY.toUri()).addCategory(Intent.CATEGORY_BROWSABLE))
                     } catch (_: ActivityNotFoundException) {
@@ -284,12 +296,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private var safeEdges = listOf(0, 0, 0, 0)
+    private var navigationBottom = 0
 
     private fun applyEdges() {
         val css = listOf("t", "r", "b", "l").mapIndexed { index, side ->
             "document.documentElement?.style.setProperty('--safe-$side','${safeEdges[index]}px')"
         }
-        web.evaluateJavascript(css.joinToString(";"), null)
+        val navigation = "document.documentElement?.style.setProperty('--nav-b','${navigationBottom}px')"
+        web.evaluateJavascript((css + navigation).joinToString(";"), null)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

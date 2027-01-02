@@ -48,9 +48,24 @@ export class Effects {
   private readonly smokeByDay = softSpot([0, 'rgba(246, 246, 242, 0.9)'], [0.5, 'rgba(244, 244, 240, 0.5)'], [1, 'rgba(244, 244, 240, 0)'])
   private readonly smokeByNight = softSpot([0, 'rgba(142, 156, 196, 0.8)'], [0.5, 'rgba(142, 156, 196, 0.4)'], [1, 'rgba(142, 156, 196, 0)'])
 
-  light(spots: readonly Spot[]): void { const now = performance.now(); this.lights.push(...spots.map((s, i) => ({ ...s, born: now + i * 130 }))) }
+  light(spots: readonly Spot[], born = performance.now()): void { this.lights.push(...spots.map((s, i) => ({ ...s, born: born + i * 130 }))) }
   smoke(spot: Spot): void { const now = performance.now(); for (let i = 0; i < PUFFS; i++) this.puffs.push({ ...spot, born: now + i * 210, drift: 0.5 + Math.random(), size: 10 + Math.random() * 6 }) }
   sweep(spot: Spot): void { this.beam = { ...spot, born: performance.now() } }
+
+  /** Steady amber light remains visible with motion turned off. */
+  dusk(pen: CanvasRenderingContext2D, homes: readonly Home[], project: Project, unit: number): void {
+    pen.globalCompositeOperation = 'lighter'
+    const sun = project(0.57, 0.106)
+    stamp(pen, this.glow, sun.x, sun.y, unit * 97, 0.82)
+    stamp(pen, this.glow, sun.x, sun.y, unit * 21, 1)
+    for (const home of homes) for (const lamp of home.lights) {
+      const p = project(lamp.x, lamp.y)
+      stamp(pen, this.glow, p.x, p.y, unit * 19, 0.58)
+      pen.fillStyle = '#ffa326b5'
+      pen.fillRect(p.x - 3 * unit, p.y - 5 * unit, 6 * unit, 10 * unit)
+    }
+    pen.globalCompositeOperation = 'source-over'
+  }
 
   /** What a building does all the time. `unit` is the size of one pixel of the painting on the screen, `time` is in seconds. */
   live(pen: CanvasRenderingContext2D, { lights, smoke, beam }: Home, dark: boolean, project: Project, unit: number, time: number): void {
